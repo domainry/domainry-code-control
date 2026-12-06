@@ -6,10 +6,11 @@ use domainry_code_protocol::{
     NodeStatus, NodeSummary, OciImage, PROTOCOL_MAJOR, PROTOCOL_MINOR, PROTOCOL_PATCH,
     ProtocolVersion, RegisterNodeRequest, RegisterNodeResponse, ResolveApprovalResult,
     RuntimeCodingAgentRoute, RuntimeId, RuntimeLaunchPolicy, RuntimeLease, RuntimeLifecycleCommand,
-    RuntimeRepositorySource, RuntimeStatus, RuntimeUsageScope, Snapshot, SnapshotCommand,
-    SnapshotCommandAccepted, SnapshotList, SnapshotStatus, StartRuntimeCommand, StopRuntimeCommand,
-    TrustedApprovalRequest, UnixMillis, Workspace, WorkspaceCommand, WorkspaceCommandAccepted,
-    WorkspaceCommandResult, WorkspaceConnection, WorkspaceId, WorkspaceList, WorkspaceStatus,
+    RuntimeRepositorySource, RuntimeStatus, RuntimeUsageScope, SafeCheckpoint, Snapshot,
+    SnapshotCommand, SnapshotCommandAccepted, SnapshotList, SnapshotStatus, StartRuntimeCommand,
+    StopRuntimeCommand, TrustedApprovalRequest, UnixMillis, Workspace, WorkspaceCommand,
+    WorkspaceCommandAccepted, WorkspaceCommandResult, WorkspaceConnection, WorkspaceId,
+    WorkspaceList, WorkspaceStatus,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -1153,7 +1154,7 @@ impl ControlStore {
         .fetch_optional(&mut *tx)
         .await?
         .context("Workspace has no safe checkpoint")?;
-        let checkpoint = serde_json::from_str(&checkpoint_json)?;
+        let checkpoint: SafeCheckpoint = serde_json::from_str(&checkpoint_json)?;
         ensure!(
             !sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT 1 FROM snapshots WHERE snapshot_id = ?)",

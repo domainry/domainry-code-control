@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1.7
 FROM rust:1.85-bookworm AS builder
 WORKDIR /build/domainry-code-control
-COPY domainry-code-protocol /build/domainry-code-protocol
-COPY domainry-code-control /build/domainry-code-control
+COPY . .
 RUN cargo build --locked --release
 
 FROM debian:bookworm-slim
