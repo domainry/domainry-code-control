@@ -1,0 +1,28 @@
+[package]
+name = "domainry-code-control"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "Domainry Code control-plane service"
+repository = "https://github.com/domainry/domainry-code-control"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+base64 = "0.22"
+clap = { version = "4.6.10", features = ["derive"] }
+domainry-code-protocol = { version = "2.7.0", git = "https://github.com/domainry/domainry-code-protocol.git", tag = "v2.7.0" }
+ed25519-dalek = "2"
+hmac = "0.12"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10"
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1.54.1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+uuid = { version = "=1.26.1", features = ["v7"] }
+

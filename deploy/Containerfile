@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1.7
+FROM rust:1.85-bookworm AS builder
+WORKDIR /build/domainry-code-control
+COPY domainry-code-protocol /build/domainry-code-protocol
+COPY domainry-code-control /build/domainry-code-control
+RUN cargo build --locked --release
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl libsqlite3-0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10002 --shell /usr/sbin/nologin domainry-control
+COPY --from=builder /build/domainry-code-control/target/release/domainry-code-control /usr/local/bin/domainry-code-control
+USER 10002:10002
+EXPOSE 31900
+ENTRYPOINT ["/usr/local/bin/domainry-code-control"]
+
