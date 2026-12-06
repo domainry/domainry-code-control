@@ -8,7 +8,9 @@ FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl libsqlite3-0 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10002 --shell /usr/sbin/nologin domainry-control
+    && useradd --create-home --uid 10002 --shell /usr/sbin/nologin domainry-control \
+    && mkdir -p /var/lib/domainry-control \
+    && chown domainry-control:domainry-control /var/lib/domainry-control
 COPY --from=builder /build/domainry-code-control/target/release/domainry-code-control /usr/local/bin/domainry-code-control
 USER 10002:10002
 EXPOSE 31900
