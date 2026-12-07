@@ -74,17 +74,29 @@ impl ModelResolver {
             !decision.route_revision.trim().is_empty()
                 && !model.model_id.trim().is_empty()
                 && !model.provider.trim().is_empty()
-                && !model.provider_model.trim().is_empty()
-                && !model.credential.secret_id.trim().is_empty(),
+                && !model.provider_model.trim().is_empty(),
             "Model route is incomplete"
         );
+        let credential_secret_id = if workspace.spec.coding_agent_provider == "codex-acp" {
+            None
+        } else {
+            let secret_id = model
+                .credential
+                .context("Model route has no credential for this Coding Agent")?
+                .secret_id;
+            ensure!(
+                !secret_id.trim().is_empty(),
+                "Model route credential is empty"
+            );
+            Some(secret_id)
+        };
         Ok(RuntimeModelRoute {
             route_revision: decision.route_revision,
             model_id: model.model_id,
             provider: model.provider,
             provider_model: model.provider_model,
             params: model.params,
-            credential_secret_id: model.credential.secret_id,
+            credential_secret_id,
             input_micros_per_million: model.input_micros_per_million,
             output_micros_per_million: model.output_micros_per_million,
             max_output_tokens: model.max_output_tokens,
@@ -150,7 +162,7 @@ struct CatalogEntry {
     provider_model: String,
     #[serde(default)]
     params: BTreeMap<String, Value>,
-    credential: SecretReference,
+    credential: Option<SecretReference>,
     max_output_tokens: i64,
     input_micros_per_million: i64,
     output_micros_per_million: i64,

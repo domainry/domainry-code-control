@@ -29,7 +29,7 @@ impl RelayIssuer {
             "Relay Node endpoint must use http or https"
         );
         ensure!(
-            secret.as_bytes().len() >= 32,
+            secret.len() >= 32,
             "Relay shared secret must be at least 32 bytes"
         );
         Ok(Self {
