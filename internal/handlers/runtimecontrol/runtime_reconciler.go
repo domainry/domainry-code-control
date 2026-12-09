@@ -48,7 +48,8 @@ func NewRuntimeReconciler(
 	connections RuntimeConnectionBinding,
 	driverKind domain.DriverKind,
 ) (*RuntimeReconciler, error) {
-	if list == nil || persistence == nil || bootstrap == nil || driver == nil || connections == nil || driverKind != domain.DriverKubernetes {
+	if list == nil || persistence == nil || bootstrap == nil || driver == nil || connections == nil ||
+		(driverKind != domain.DriverKubernetes && driverKind != domain.DriverLocalDocker) {
 		return nil, errors.New("Runtime reconciliation dependencies are invalid")
 	}
 	return &RuntimeReconciler{

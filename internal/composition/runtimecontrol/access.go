@@ -100,18 +100,18 @@ type BootstrapIssuer struct {
 	now      func() time.Time
 }
 
-type KubernetesConnectionRegistry interface {
-	RegisterKubernetesRuntime(domain.Owner, domain.RuntimeSpec, domain.Observation, []byte, time.Time) error
+type DirectConnectionRegistry interface {
+	RegisterDirectRuntime(domain.Owner, domain.RuntimeSpec, domain.Observation, []byte, time.Time) error
 }
 
 type DirectConnectionBinder struct {
-	registry KubernetesConnectionRegistry
+	registry DirectConnectionRegistry
 	secrets  *RuntimeAccessSecrets
 }
 
-func NewDirectConnectionBinder(registry KubernetesConnectionRegistry, secrets *RuntimeAccessSecrets) (*DirectConnectionBinder, error) {
+func NewDirectConnectionBinder(registry DirectConnectionRegistry, secrets *RuntimeAccessSecrets) (*DirectConnectionBinder, error) {
 	if registry == nil || secrets == nil {
-		return nil, errors.New("Kubernetes Runtime connection dependencies are required")
+		return nil, errors.New("direct Runtime connection dependencies are required")
 	}
 	return &DirectConnectionBinder{registry: registry, secrets: secrets}, nil
 }
@@ -131,7 +131,7 @@ func (binder *DirectConnectionBinder) BindRuntimeConnection(
 		return err
 	}
 	defer clear(accessSecret)
-	return binder.registry.RegisterKubernetesRuntime(owner, spec, observation, accessSecret, now)
+	return binder.registry.RegisterDirectRuntime(owner, spec, observation, accessSecret, now)
 }
 
 func NewBootstrapIssuer(identity RuntimeIdentityAuthority, secrets *RuntimeAccessSecrets) (*BootstrapIssuer, error) {
@@ -147,7 +147,7 @@ func (issuer *BootstrapIssuer) IssueBootstrap(
 	spec domain.RuntimeSpec,
 ) (handlers.RuntimeBootstrap, error) {
 	if issuer == nil || ctx == nil || owner.Validate() != nil || spec.Validate() != nil ||
-		owner.TenantID != spec.TenantID || spec.Driver != domain.DriverKubernetes {
+		owner.TenantID != spec.TenantID || spec.Driver == domain.DriverRemoteDocker {
 		return nil, domain.ErrInvalid
 	}
 	now := issuer.now().UTC()

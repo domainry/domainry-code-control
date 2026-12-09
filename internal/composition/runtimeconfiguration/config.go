@@ -79,7 +79,7 @@ func FromEnvironment(development bool) (Config, error) {
 }
 
 func (config *Config) initialize() error {
-	if config == nil || config.Driver.Validate() != nil || config.Driver == domain.DriverLocalDocker ||
+	if config == nil || config.Driver.Validate() != nil || config.Driver == domain.DriverLocalDocker && !config.development ||
 		(domain.Image{Reference: config.RuntimeImage.Reference, Digest: config.RuntimeImage.Digest}).Validate() != nil ||
 		!validIdentifier(config.SecurityProfileRevision) || !validIdentifier(config.NetworkPolicyRevision) || !validBrokerOrigin(config.GitBrokerOrigin, config.development) ||
 		len(config.RuntimeProfiles) == 0 || len(config.RuntimeProfiles) > 32 || len(config.CodingAgents) == 0 || len(config.CodingAgents) > 16 {

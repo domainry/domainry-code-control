@@ -88,7 +88,7 @@ func (registry *Registry) ReplaceNodeConnections(nodeID domain.NodeID, values []
 	}
 }
 
-func (registry *Registry) RegisterKubernetesRuntime(
+func (registry *Registry) RegisterDirectRuntime(
 	owner domain.Owner,
 	spec domain.RuntimeSpec,
 	observation domain.Observation,
@@ -96,17 +96,17 @@ func (registry *Registry) RegisterKubernetesRuntime(
 	now time.Time,
 ) error {
 	if registry == nil || registry.policy == nil || owner.Validate() != nil || spec.Validate() != nil || observation.Validate() != nil ||
-		spec.Driver != domain.DriverKubernetes || spec.NodeID != "" || owner.TenantID != spec.TenantID || spec.Accepts(observation) != nil ||
+		(spec.Driver != domain.DriverKubernetes && spec.Driver != domain.DriverLocalDocker) || spec.NodeID != "" || owner.TenantID != spec.TenantID || spec.Accepts(observation) != nil ||
 		observation.State != domain.StateReady || now.IsZero() {
-		return errors.New("Kubernetes Runtime connection is invalid")
+		return errors.New("direct Runtime connection is invalid")
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(string(accessSecret))
 	if err != nil || len(decoded) != sha256.Size || base64.RawURLEncoding.EncodeToString(decoded) != string(accessSecret) {
 		clear(decoded)
-		return errors.New("Kubernetes Runtime connection is invalid")
+		return errors.New("direct Runtime connection is invalid")
 	}
 	clear(decoded)
-	if _, err := registry.policy.ValidateEndpoint("", observation.Endpoint); err != nil {
+	if _, err := registry.policy.ValidateDirectEndpoint(spec.Driver, observation.Endpoint); err != nil {
 		return err
 	}
 	expiresAt := now.UTC().Add(time.Minute)

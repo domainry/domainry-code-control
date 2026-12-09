@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	"github.com/domainry/praxis-identity/securefile"
 )
 
@@ -182,6 +183,31 @@ func (policy *Policy) ValidateEndpoint(nodeID, raw string) (*url.URL, error) {
 	endpoint.Scheme = allowed.scheme
 	endpoint.Host = net.JoinHostPort(host, strconv.FormatUint(portValue, 10))
 	return endpoint, nil
+}
+
+func (policy *Policy) ValidateDirectEndpoint(driver domain.DriverKind, raw string) (*url.URL, error) {
+	if policy == nil {
+		return nil, errors.New("Runtime endpoint is not allowed")
+	}
+	switch driver {
+	case domain.DriverKubernetes:
+		return policy.validateKubernetesEndpoint(raw)
+	case domain.DriverLocalDocker:
+		endpoint, err := url.Parse(strings.TrimSpace(raw))
+		if !policy.development || err != nil || endpoint == nil || endpoint.Scheme != "http" || endpoint.User != nil ||
+			endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.RawPath != "" || endpoint.Path != "" ||
+			endpoint.Hostname() != "127.0.0.1" {
+			return nil, errors.New("Runtime endpoint is not allowed")
+		}
+		port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return nil, errors.New("Runtime endpoint is not allowed")
+		}
+		endpoint.Host = net.JoinHostPort("127.0.0.1", strconv.FormatUint(port, 10))
+		return endpoint, nil
+	default:
+		return nil, errors.New("Runtime endpoint is not allowed")
+	}
 }
 
 func (policy *Policy) validateKubernetesEndpoint(raw string) (*url.URL, error) {

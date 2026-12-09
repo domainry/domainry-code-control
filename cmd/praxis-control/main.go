@@ -33,6 +33,7 @@ import (
 	"github.com/domainry/praxis-control/internal/httpapi/frontendmodule"
 	runtimehttp "github.com/domainry/praxis-control/internal/httpapi/runtimecontrol"
 	"github.com/domainry/praxis-control/internal/runtimebindings/kubernetesdriver"
+	"github.com/domainry/praxis-control/internal/runtimebindings/localdockerdriver"
 	runtimebinding "github.com/domainry/praxis-control/internal/runtimebindings/runtimecontrol"
 )
 
@@ -131,15 +132,7 @@ func run() error {
 		return err
 	}
 	var runtimeReconciler *runtimehandlers.RuntimeReconciler
-	if runtimeConfig.RuntimeDriver() == domain.DriverKubernetes {
-		kubernetesConfig, configErr := kubernetesdriver.ConfigFromEnvironment(runtimeConfig.SecurityProfileRevision, runtimeConfig.NetworkPolicyRevision)
-		if configErr != nil {
-			return configErr
-		}
-		driver, driverErr := kubernetesdriver.OpenInCluster(kubernetesConfig)
-		if driverErr != nil {
-			return driverErr
-		}
+	if runtimeConfig.RuntimeDriver() == domain.DriverKubernetes || runtimeConfig.RuntimeDriver() == domain.DriverLocalDocker {
 		accessSecrets, secretErr := runtimecomposition.OpenRuntimeAccessSecretsFromEnvironment()
 		if secretErr != nil {
 			return secretErr
@@ -153,8 +146,26 @@ func run() error {
 		if bindingErr != nil {
 			return bindingErr
 		}
+		var driver runtimehandlers.RuntimeDriver
+		switch runtimeConfig.RuntimeDriver() {
+		case domain.DriverKubernetes:
+			kubernetesConfig, configErr := kubernetesdriver.ConfigFromEnvironment(runtimeConfig.SecurityProfileRevision, runtimeConfig.NetworkPolicyRevision)
+			if configErr != nil {
+				return configErr
+			}
+			driver, err = kubernetesdriver.OpenInCluster(kubernetesConfig)
+		case domain.DriverLocalDocker:
+			localConfig, configErr := localdockerdriver.ConfigFromEnvironment(runtimeConfig.SecurityProfileRevision, runtimeConfig.NetworkPolicyRevision)
+			if configErr != nil {
+				return configErr
+			}
+			driver, err = localdockerdriver.Open(startupContext, localConfig)
+		}
+		if err != nil {
+			return err
+		}
 		runtimeReconciler, err = runtimehandlers.NewRuntimeReconciler(
-			repository, repository, bootstrapIssuer, driver, connectionBinder, domain.DriverKubernetes,
+			repository, repository, bootstrapIssuer, driver, connectionBinder, runtimeConfig.RuntimeDriver(),
 		)
 		if err != nil {
 			return err

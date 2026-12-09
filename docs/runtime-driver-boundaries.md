@@ -27,3 +27,5 @@ The current product treats Workspaces owned by the same verified user and execut
 ## Capability boundaries
 
 Snapshot or artifact transfer is not part of the base driver. A future upload port must accept an Identity-authorized, single-Runtime, single-object, single-purpose, short-lived capability. The driver and Node may stream bytes with that capability but may not hold an object-store account, bucket-wide credential, cloud identity, or reusable upload URL. Until that port exists, artifact upload is unavailable rather than emulated with host credentials.
+
+The implemented Local Docker configuration and its fail-closed checks are documented in [local-docker-driver.md](./local-docker-driver.md).

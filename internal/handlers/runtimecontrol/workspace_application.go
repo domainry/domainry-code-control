@@ -216,7 +216,7 @@ func (application *WorkspaceApplication) create(
 				return protocol.WorkspaceCommandResult{}, selectErr
 			}
 			nodeID = selected
-		case domain.DriverKubernetes:
+		case domain.DriverKubernetes, domain.DriverLocalDocker:
 		default:
 			return protocol.WorkspaceCommandResult{}, domain.ErrInvalid
 		}

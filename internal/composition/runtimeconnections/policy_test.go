@@ -65,7 +65,7 @@ func TestKubernetesRegistryPublishesExpiringCapabilityNotRootSecret(t *testing.T
 		LaunchedAt: now.Add(-time.Second), ObservedAt: now,
 	}
 	owner := domain.Owner{TenantID: spec.TenantID, UserID: "user-a", ExecutionProfile: "standard"}
-	if err := registry.RegisterKubernetesRuntime(owner, spec, observation, secret, now); err != nil {
+	if err := registry.RegisterDirectRuntime(owner, spec, observation, secret, now); err != nil {
 		t.Fatal(err)
 	}
 	connection, found := registry.resolve(now, spec.TenantID, string(spec.RuntimeID))
@@ -122,5 +122,21 @@ func TestRegistryIsTenantScopedExpiresAndRedactsAccess(t *testing.T) {
 	formatted := fmt.Sprintf("%v %#v", connection, connection)
 	if strings.Contains(formatted, connection.AccessToken) || strings.Contains(formatted, connection.PrincipalAccessToken) || strings.Contains(formatted, connection.ControlToken) || !strings.Contains(formatted, "[redacted]") {
 		t.Fatalf("Runtime access token leaked: %s", formatted)
+	}
+}
+
+func TestLocalDockerEndpointIsDevelopmentLoopbackOnly(t *testing.T) {
+	policy := &Policy{development: true}
+	if _, err := policy.ValidateDirectEndpoint(domain.DriverLocalDocker, "http://127.0.0.1:49152"); err != nil {
+		t.Fatalf("development loopback endpoint rejected: %v", err)
+	}
+	for _, endpoint := range []string{"http://localhost:49152", "http://0.0.0.0:49152", "http://127.0.0.1:0", "https://127.0.0.1:49152", "http://127.0.0.1:49152/path"} {
+		if _, err := policy.ValidateDirectEndpoint(domain.DriverLocalDocker, endpoint); err == nil {
+			t.Fatalf("unsafe Local Docker endpoint accepted: %s", endpoint)
+		}
+	}
+	policy.development = false
+	if _, err := policy.ValidateDirectEndpoint(domain.DriverLocalDocker, "http://127.0.0.1:49152"); err == nil {
+		t.Fatal("Local Docker endpoint accepted outside development mode")
 	}
 }
