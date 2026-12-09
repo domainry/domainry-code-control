@@ -1,7 +1,11 @@
 package runtimeconnections
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +86,57 @@ func (registry *Registry) ReplaceNodeConnections(nodeID domain.NodeID, values []
 	for _, value := range values {
 		registry.connections[connectionKey(value.TenantID, value.RuntimeID)] = value
 	}
+}
+
+func (registry *Registry) RegisterKubernetesRuntime(
+	owner domain.Owner,
+	spec domain.RuntimeSpec,
+	observation domain.Observation,
+	accessSecret []byte,
+	now time.Time,
+) error {
+	if registry == nil || registry.policy == nil || owner.Validate() != nil || spec.Validate() != nil || observation.Validate() != nil ||
+		spec.Driver != domain.DriverKubernetes || spec.NodeID != "" || owner.TenantID != spec.TenantID || spec.Accepts(observation) != nil ||
+		observation.State != domain.StateReady || now.IsZero() {
+		return errors.New("Kubernetes Runtime connection is invalid")
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(string(accessSecret))
+	if err != nil || len(decoded) != sha256.Size || base64.RawURLEncoding.EncodeToString(decoded) != string(accessSecret) {
+		clear(decoded)
+		return errors.New("Kubernetes Runtime connection is invalid")
+	}
+	clear(decoded)
+	if _, err := registry.policy.ValidateEndpoint("", observation.Endpoint); err != nil {
+		return err
+	}
+	expiresAt := now.UTC().Add(time.Minute)
+	accessToken, err := issueRuntimeAccessToken(accessSecret, expiresAt)
+	if err != nil {
+		return err
+	}
+	connection := Connection{
+		TenantID: owner.TenantID, UserID: owner.UserID, ExecutionProfile: owner.ExecutionProfile,
+		RuntimeID: string(spec.RuntimeID), Endpoint: observation.Endpoint, AccessToken: accessToken,
+		AccessExpiresAt: expiresAt, FencingRevision: spec.FencingRevision,
+	}
+	registry.mutex.Lock()
+	registry.connections[connectionKey(connection.TenantID, connection.RuntimeID)] = connection
+	registry.mutex.Unlock()
+	return nil
+}
+
+func issueRuntimeAccessToken(secret []byte, expiresAt time.Time) (string, error) {
+	if len(secret) == 0 || expiresAt.IsZero() {
+		return "", errors.New("Runtime access capability is invalid")
+	}
+	expires := strconv.FormatInt(expiresAt.UTC().UnixMilli(), 10)
+	message := "praxis-runtime-access-v1:v1:" + expires
+	mac := hmac.New(sha256.New, secret)
+	if _, err := mac.Write([]byte(message)); err != nil {
+		return "", errors.New("Runtime access capability is unavailable")
+	}
+	signature := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return "v1." + expires + "." + signature, nil
 }
 
 func (registry *Registry) resolve(now time.Time, tenantID, runtimeID string) (Connection, bool) {

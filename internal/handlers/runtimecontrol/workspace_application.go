@@ -35,6 +35,7 @@ type WorkspaceRepository interface {
 }
 
 type WorkspaceRuntimePolicy interface {
+	RuntimeDriver() domain.DriverKind
 	Profile(string) (protocol.RuntimeProfile, bool)
 	AllowsAgent(string, protocol.CodingAgentMode) bool
 	ControlConfiguration() protocol.ControlConfiguration
@@ -198,9 +199,17 @@ func (application *WorkspaceApplication) create(
 	owner := domain.Owner{TenantID: tenantID, UserID: userID, ExecutionProfile: spec.ExecutionProfile}
 	runtime, _, err := application.repository.RuntimeForOwner(ctx, owner)
 	if errors.Is(err, domain.ErrNotFound) {
-		nodeID, selectErr := application.repository.SelectRuntimeNode(ctx, profile.Resources, now)
-		if selectErr != nil {
-			return protocol.WorkspaceCommandResult{}, selectErr
+		var nodeID domain.NodeID
+		switch application.policy.RuntimeDriver() {
+		case domain.DriverRemoteDocker:
+			selected, selectErr := application.repository.SelectRuntimeNode(ctx, profile.Resources, now)
+			if selectErr != nil {
+				return protocol.WorkspaceCommandResult{}, selectErr
+			}
+			nodeID = selected
+		case domain.DriverKubernetes:
+		default:
+			return protocol.WorkspaceCommandResult{}, domain.ErrInvalid
 		}
 		runtimeID, idErr := randomIdentifier("runtime")
 		if idErr != nil {
@@ -475,6 +484,9 @@ func randomIdentifier(prefix string) (string, error) {
 }
 
 func nodeIDPointer(value domain.NodeID) *protocol.NodeID {
+	if value == "" {
+		return nil
+	}
 	mapped := protocol.NodeID(value)
 	return &mapped
 }

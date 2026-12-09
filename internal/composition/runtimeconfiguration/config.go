@@ -21,6 +21,7 @@ type CodingAgentPolicy struct {
 }
 
 type fileConfiguration struct {
+	Driver                  domain.DriverKind         `json:"driver"`
 	RuntimeImage            protocol.OCIImage         `json:"runtimeImage"`
 	RuntimeProfiles         []protocol.RuntimeProfile `json:"runtimeProfiles"`
 	CodingAgents            []CodingAgentPolicy       `json:"codingAgents"`
@@ -29,6 +30,7 @@ type fileConfiguration struct {
 }
 
 type Config struct {
+	Driver                  domain.DriverKind
 	RuntimeImage            protocol.OCIImage
 	RuntimeProfiles         []protocol.RuntimeProfile
 	CodingAgents            []CodingAgentPolicy
@@ -62,7 +64,7 @@ func FromEnvironment() (Config, error) {
 		return Config{}, errors.New("Control Runtime configuration is invalid")
 	}
 	config := Config{
-		RuntimeImage: input.RuntimeImage, RuntimeProfiles: input.RuntimeProfiles, CodingAgents: input.CodingAgents,
+		Driver: input.Driver, RuntimeImage: input.RuntimeImage, RuntimeProfiles: input.RuntimeProfiles, CodingAgents: input.CodingAgents,
 		SecurityProfileRevision: input.SecurityProfileRevision, NetworkPolicyRevision: input.NetworkPolicyRevision,
 	}
 	if err := config.initialize(); err != nil {
@@ -72,7 +74,8 @@ func FromEnvironment() (Config, error) {
 }
 
 func (config *Config) initialize() error {
-	if config == nil || (domain.Image{Reference: config.RuntimeImage.Reference, Digest: config.RuntimeImage.Digest}).Validate() != nil ||
+	if config == nil || config.Driver.Validate() != nil || config.Driver == domain.DriverLocalDocker ||
+		(domain.Image{Reference: config.RuntimeImage.Reference, Digest: config.RuntimeImage.Digest}).Validate() != nil ||
 		!validIdentifier(config.SecurityProfileRevision) || !validIdentifier(config.NetworkPolicyRevision) ||
 		len(config.RuntimeProfiles) == 0 || len(config.RuntimeProfiles) > 32 || len(config.CodingAgents) == 0 || len(config.CodingAgents) > 16 {
 		return errors.New("Control Runtime configuration is invalid")
@@ -128,6 +131,10 @@ func (config Config) AllowsAgent(provider string, mode protocol.CodingAgentMode)
 	return allowed
 }
 
+func (config Config) RuntimeDriver() domain.DriverKind {
+	return config.Driver
+}
+
 func (config Config) ControlConfiguration() protocol.ControlConfiguration {
 	profiles := append([]protocol.RuntimeProfile(nil), config.RuntimeProfiles...)
 	return protocol.ControlConfiguration{ProtocolVersion: protocol.CurrentProtocolVersion(), RuntimeImage: config.RuntimeImage, RuntimeProfiles: profiles}
@@ -139,7 +146,7 @@ func (config Config) RuntimeSpec(tenantID string, runtimeID domain.RuntimeID, ow
 		return domain.RuntimeSpec{}, domain.ErrInvalid
 	}
 	value := domain.RuntimeSpec{
-		TenantID: tenantID, RuntimeID: runtimeID, OwnerKey: ownerKey, Driver: domain.DriverRemoteDocker, NodeID: nodeID,
+		TenantID: tenantID, RuntimeID: runtimeID, OwnerKey: ownerKey, Driver: config.Driver, NodeID: nodeID,
 		Image: domain.Image{Reference: config.RuntimeImage.Reference, Digest: config.RuntimeImage.Digest},
 		Resources: domain.ResourceProfile{
 			CPUCount: uint16(profile.Resources.CPUMillis / 1000), MemoryBytes: int64(profile.Resources.MemoryBytes),

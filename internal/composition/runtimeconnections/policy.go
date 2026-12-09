@@ -18,8 +18,9 @@ import (
 const maximumPolicyBytes = 256 << 10
 
 type Policy struct {
-	nodes       map[string]nodePolicy
-	development bool
+	nodes               map[string]nodePolicy
+	development         bool
+	kubernetesNamespace string
 }
 
 type policyDocument struct {
@@ -53,7 +54,16 @@ func PolicyFromEnvironment(development bool) (*Policy, error) {
 		return nil, errors.New("Node Runtime connection policy is invalid")
 	}
 	defer clear(content)
-	return ParsePolicy(content, development)
+	policy, err := ParsePolicy(content, development)
+	if err != nil {
+		return nil, err
+	}
+	namespace := normalizeHost(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_NAMESPACE"))
+	if namespace != "" && !validDNSLabel(namespace) {
+		return nil, errors.New("Kubernetes Runtime namespace is invalid")
+	}
+	policy.kubernetesNamespace = namespace
+	return policy, nil
 }
 
 func ParsePolicy(content []byte, development bool) (*Policy, error) {
@@ -143,7 +153,13 @@ func rejectDuplicateJSONNames(content []byte) error {
 }
 
 func (policy *Policy) ValidateEndpoint(nodeID, raw string) (*url.URL, error) {
-	if policy == nil || !validIdentifier(nodeID) {
+	if policy == nil {
+		return nil, errors.New("Runtime endpoint is not allowed")
+	}
+	if nodeID == "" {
+		return policy.validateKubernetesEndpoint(raw)
+	}
+	if !validIdentifier(nodeID) {
 		return nil, errors.New("Runtime endpoint is not allowed")
 	}
 	allowed, ok := policy.nodes[nodeID]
@@ -165,6 +181,22 @@ func (policy *Policy) ValidateEndpoint(nodeID, raw string) (*url.URL, error) {
 	}
 	endpoint.Scheme = allowed.scheme
 	endpoint.Host = net.JoinHostPort(host, strconv.FormatUint(portValue, 10))
+	return endpoint, nil
+}
+
+func (policy *Policy) validateKubernetesEndpoint(raw string) (*url.URL, error) {
+	endpoint, err := url.Parse(strings.TrimSpace(raw))
+	if policy.kubernetesNamespace == "" || err != nil || endpoint == nil || endpoint.Scheme != "http" || endpoint.User != nil ||
+		endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.RawPath != "" || endpoint.Path != "" || endpoint.Port() != "3000" {
+		return nil, errors.New("Runtime endpoint is not allowed")
+	}
+	host := normalizeHost(endpoint.Hostname())
+	suffix := "." + policy.kubernetesNamespace + ".svc"
+	instance := strings.TrimSuffix(host, suffix)
+	if instance == host || !strings.HasPrefix(instance, "prx-runtime-") || len(instance) != len("prx-runtime-")+32 || !lowerHex(instance[len("prx-runtime-"):]) {
+		return nil, errors.New("Runtime endpoint is not allowed")
+	}
+	endpoint.Host = net.JoinHostPort(host, "3000")
 	return endpoint, nil
 }
 
@@ -206,6 +238,19 @@ func validDNSName(value string) bool {
 		}
 	}
 	return true
+}
+
+func validDNSLabel(value string) bool {
+	return !strings.Contains(value, ".") && validDNSName(value)
+}
+
+func lowerHex(value string) bool {
+	for _, character := range value {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return value != ""
 }
 
 func validIdentifier(value string) bool {

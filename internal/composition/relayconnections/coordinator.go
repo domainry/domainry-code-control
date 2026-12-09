@@ -51,12 +51,13 @@ type activeRoute struct {
 }
 
 type Coordinator struct {
-	mutex    sync.Mutex
-	routes   map[string]activeRoute
-	origin   *url.URL
-	runtimes runtimeResolver
-	nodes    nodeResolver
-	tickets  ticketIssuer
+	mutex                sync.Mutex
+	routes               map[string]activeRoute
+	origin               *url.URL
+	runtimeGatewayOrigin *url.URL
+	runtimes             runtimeResolver
+	nodes                nodeResolver
+	tickets              ticketIssuer
 }
 
 func Open(config Config, runtimes runtimeResolver, nodes nodeResolver, tickets ticketIssuer) (*Coordinator, error) {
@@ -64,7 +65,17 @@ func Open(config Config, runtimes runtimeResolver, nodes nodeResolver, tickets t
 	if err != nil || runtimes == nil || nodes == nil || tickets == nil {
 		return nil, errors.New("Relay connection coordinator configuration is invalid")
 	}
-	return &Coordinator{routes: make(map[string]activeRoute), origin: origin, runtimes: runtimes, nodes: nodes, tickets: tickets}, nil
+	var runtimeGatewayOrigin *url.URL
+	if config.RuntimeGatewayPublicOrigin != "" {
+		runtimeGatewayOrigin, err = normalizeRuntimeGatewayOrigin(config.RuntimeGatewayPublicOrigin, config.Development)
+		if err != nil {
+			return nil, errors.New("Relay connection coordinator configuration is invalid")
+		}
+	}
+	return &Coordinator{
+		routes: make(map[string]activeRoute), origin: origin, runtimeGatewayOrigin: runtimeGatewayOrigin,
+		runtimes: runtimes, nodes: nodes, tickets: tickets,
+	}, nil
 }
 
 func (coordinator *Coordinator) IssueWorkspaceConnection(
@@ -82,8 +93,13 @@ func (coordinator *Coordinator) IssueWorkspaceConnection(
 		return protocol.WorkspaceConnection{}, domain.ErrInvalid
 	}
 	connection, err := coordinator.runtimes.ResolveVerified(ctx, now, tenantID, string(runtimeID))
-	if err != nil || connection.TenantID != tenantID || connection.UserID != userID || connection.RuntimeID != string(runtimeID) ||
-		!connection.SupportsEncryptedRelay {
+	if err != nil || connection.TenantID != tenantID || connection.UserID != userID || connection.RuntimeID != string(runtimeID) {
+		return protocol.WorkspaceConnection{}, ErrUnavailable
+	}
+	if connection.NodeID == "" && !connection.SupportsEncryptedRelay {
+		return coordinator.issueRuntimeGatewayConnection(workspaceID, runtimeID, connection)
+	}
+	if !connection.SupportsEncryptedRelay {
 		return protocol.WorkspaceConnection{}, ErrUnavailable
 	}
 	registration, err := coordinator.nodes.LoadNodeRegistration(ctx, domain.NodeID(connection.NodeID))
@@ -125,6 +141,45 @@ func (coordinator *Coordinator) IssueWorkspaceConnection(
 			ExpiresAt: protocol.UnixMillis(clientTicket.ExpiresAt.UnixMilli()), Scope: clientScope,
 		},
 	}, nil
+}
+
+func (coordinator *Coordinator) issueRuntimeGatewayConnection(
+	workspaceID domain.WorkspaceID,
+	runtimeID domain.RuntimeID,
+	connection runtimeconnections.Connection,
+) (protocol.WorkspaceConnection, error) {
+	if coordinator.runtimeGatewayOrigin == nil || connection.NodeID != "" || connection.SupportsEncryptedRelay {
+		return protocol.WorkspaceConnection{}, ErrUnavailable
+	}
+	internal, err := url.Parse(connection.Endpoint)
+	if err != nil || internal.Scheme != "http" || internal.Port() != "3000" || internal.Path != "" || internal.RawQuery != "" || internal.Fragment != "" {
+		return protocol.WorkspaceConnection{}, ErrUnavailable
+	}
+	host := strings.ToLower(strings.TrimSuffix(internal.Hostname(), "."))
+	const prefix = "prx-runtime-"
+	if !strings.HasPrefix(host, prefix) {
+		return protocol.WorkspaceConnection{}, ErrUnavailable
+	}
+	runtimeScope, _, found := strings.Cut(strings.TrimPrefix(host, prefix), ".")
+	if !found || len(runtimeScope) != 32 || !lowerHex(runtimeScope) {
+		return protocol.WorkspaceConnection{}, ErrUnavailable
+	}
+	endpoint := *coordinator.runtimeGatewayOrigin
+	endpoint.Path = strings.TrimSuffix(endpoint.Path, "/") + "/v1/runtimes/" + runtimeScope
+	return protocol.WorkspaceConnection{
+		WorkspaceID: protocol.WorkspaceID(workspaceID), RuntimeID: protocol.RuntimeID(runtimeID), NodeID: "",
+		Endpoint: endpoint.String(),
+		Access:   protocol.RuntimeAccess{Token: connection.AccessToken, ExpiresAt: protocol.UnixMillis(connection.AccessExpiresAt.UnixMilli())},
+	}, nil
+}
+
+func lowerHex(value string) bool {
+	for _, character := range value {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return value != ""
 }
 
 func (coordinator *Coordinator) RelayCommands(nodeID domain.NodeID, now time.Time) ([]protocol.NodeCommand, error) {

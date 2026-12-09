@@ -154,10 +154,14 @@ func buildRuntimePod(config Config, spec domain.RuntimeSpec, names resourceNames
 					Env: []corev1.EnvVar{
 						{Name: "HOME", Value: OwnerHomePath},
 						{Name: "GOOSE_PATH_ROOT", Value: OwnerRuntimePath + "/goose"},
+						{Name: "HTTPS_PROXY", Value: "http://praxis-egress:32100"},
+						{Name: "NO_PROXY", Value: "127.0.0.1,localhost"},
 						{Name: "PRAXIS_RUNTIME_BOOTSTRAP_PATH", Value: BootstrapFilePath},
 						{Name: "PRAXIS_WORKSPACES_ROOT", Value: WorkspacesPath},
 						{Name: "XDG_CONFIG_HOME", Value: OwnerRuntimePath + "/config"},
 						{Name: "XDG_DATA_HOME", Value: OwnerRuntimePath + "/data"},
+						{Name: "https_proxy", Value: "http://praxis-egress:32100"},
+						{Name: "no_proxy", Value: "127.0.0.1,localhost"},
 					},
 					Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: RuntimePort, Protocol: corev1.ProtocolTCP}},
 					ReadinessProbe: &corev1.Probe{
@@ -222,7 +226,7 @@ func buildBaselineNetworkPolicy(config Config) *networkingv1.NetworkPolicy {
 			Labels: map[string]string{labelName: "praxis-runtime-default-deny", labelManagedBy: "praxis-control"},
 		},
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{},
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{labelName: "praxis-runtime"}},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 		},
 	}
@@ -246,7 +250,7 @@ func buildRuntimeNetworkPolicy(config Config, names resourceNames) *networkingv1
 			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{labelInstance: names.instance}},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 			Ingress: []networkingv1.NetworkPolicyIngressRule{
-				{From: []networkingv1.NetworkPolicyPeer{peer(config.ControlPeer)}, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &runtimePort}}},
+				{From: []networkingv1.NetworkPolicyPeer{peer(config.ControlPeer), peer(config.RuntimeGatewayPeer)}, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &runtimePort}}},
 			},
 			Egress: []networkingv1.NetworkPolicyEgressRule{
 				{To: []networkingv1.NetworkPolicyPeer{peer(config.DNSPeer)}, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &udp, Port: &dnsPort}, {Protocol: &tcp, Port: &dnsPort}}},
@@ -342,7 +346,8 @@ func validateRuntimeNamespace(namespace *corev1.Namespace, config Config) error 
 
 func validateRuntimeServiceAccount(account *corev1.ServiceAccount, config Config) error {
 	if account == nil || account.Namespace != config.Namespace || account.Name != config.ServiceAccountName ||
-		account.AutomountServiceAccountToken == nil || *account.AutomountServiceAccountToken || len(account.Secrets) != 0 {
+		account.AutomountServiceAccountToken == nil || *account.AutomountServiceAccountToken || len(account.Secrets) != 0 ||
+		len(account.ImagePullSecrets) != 0 || len(account.Annotations) != 0 {
 		return errors.New("Kubernetes Runtime ServiceAccount must disable token automount and legacy token references")
 	}
 	return nil

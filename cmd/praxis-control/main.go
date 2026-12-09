@@ -22,12 +22,15 @@ import (
 	"github.com/domainry/praxis-control/internal/composition/relayconnections"
 	"github.com/domainry/praxis-control/internal/composition/runtimeconfiguration"
 	"github.com/domainry/praxis-control/internal/composition/runtimeconnections"
+	runtimecomposition "github.com/domainry/praxis-control/internal/composition/runtimecontrol"
 	"github.com/domainry/praxis-control/internal/composition/runtimeidentityclient"
-	workspacehandlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
+	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
+	runtimehandlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 	"github.com/domainry/praxis-control/internal/httpapi/browseridentity"
 	conversationhttp "github.com/domainry/praxis-control/internal/httpapi/conversation"
 	"github.com/domainry/praxis-control/internal/httpapi/frontendmodule"
 	runtimehttp "github.com/domainry/praxis-control/internal/httpapi/runtimecontrol"
+	"github.com/domainry/praxis-control/internal/runtimebindings/kubernetesdriver"
 	runtimebinding "github.com/domainry/praxis-control/internal/runtimebindings/runtimecontrol"
 )
 
@@ -113,6 +116,36 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var runtimeReconciler *runtimehandlers.RuntimeReconciler
+	if runtimeConfig.RuntimeDriver() == domain.DriverKubernetes {
+		kubernetesConfig, configErr := kubernetesdriver.ConfigFromEnvironment(runtimeConfig.SecurityProfileRevision, runtimeConfig.NetworkPolicyRevision)
+		if configErr != nil {
+			return configErr
+		}
+		driver, driverErr := kubernetesdriver.OpenInCluster(kubernetesConfig)
+		if driverErr != nil {
+			return driverErr
+		}
+		accessSecrets, secretErr := runtimecomposition.OpenRuntimeAccessSecretsFromEnvironment()
+		if secretErr != nil {
+			return secretErr
+		}
+		defer accessSecrets.Close()
+		bootstrapIssuer, bootstrapErr := runtimecomposition.NewBootstrapIssuer(runtimeIdentity, accessSecrets)
+		if bootstrapErr != nil {
+			return bootstrapErr
+		}
+		connectionBinder, bindingErr := runtimecomposition.NewDirectConnectionBinder(connectionRegistry, accessSecrets)
+		if bindingErr != nil {
+			return bindingErr
+		}
+		runtimeReconciler, err = runtimehandlers.NewRuntimeReconciler(
+			repository, repository, bootstrapIssuer, driver, connectionBinder, domain.DriverKubernetes,
+		)
+		if err != nil {
+			return err
+		}
+	}
 	nodeRegistration, err := noderegistry.Open(nodeRegistryConfig)
 	if err != nil {
 		return err
@@ -137,7 +170,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	workspaceApplication, err := workspacehandlers.NewWorkspaceApplication(repository, runtimeConfig, connectionRegistry)
+	workspaceApplication, err := runtimehandlers.NewWorkspaceApplication(repository, runtimeConfig, connectionRegistry)
 	if err != nil {
 		return err
 	}
@@ -193,6 +226,9 @@ func run() error {
 	shutdownContext, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go reconcileWorkspaces(shutdownContext, workspaceApplication)
+	if runtimeReconciler != nil {
+		go reconcileRuntimes(shutdownContext, runtimeReconciler)
+	}
 	go func() {
 		<-shutdownContext.Done()
 		context, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -207,12 +243,27 @@ func run() error {
 	return nil
 }
 
-func reconcileWorkspaces(ctx context.Context, application *workspacehandlers.WorkspaceApplication) {
+func reconcileWorkspaces(ctx context.Context, application *runtimehandlers.WorkspaceApplication) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
 		reconcileContext, cancel := context.WithTimeout(ctx, 20*time.Second)
 		_ = application.Reconcile(reconcileContext, time.Now().UTC())
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func reconcileRuntimes(ctx context.Context, reconciler *runtimehandlers.RuntimeReconciler) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		reconcileContext, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		_ = reconciler.Reconcile(reconcileContext, time.Now().UTC())
 		cancel()
 		select {
 		case <-ctx.Done():

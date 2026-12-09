@@ -90,3 +90,29 @@ func TestCoordinatorRejectsWorkspaceOwnerMismatch(t *testing.T) {
 		t.Fatal("cross-user Runtime connection was accepted")
 	}
 }
+
+func TestCoordinatorUsesRestrictedGatewayForKubernetesRuntime(t *testing.T) {
+	now := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
+	connection := runtimeconnections.Connection{
+		TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a",
+		Endpoint:    "http://prx-runtime-0123456789abcdef0123456789abcdef.praxis-runtimes.svc:3000",
+		AccessToken: "runtime-api-access", AccessExpiresAt: now.Add(time.Minute),
+	}
+	issuer := &ticketStub{now: now, owner: connection}
+	coordinator, err := Open(
+		Config{PublicOrigin: "https://relay.example.test", RuntimeGatewayPublicOrigin: "https://console.example.test/api/runtime"},
+		runtimeStub{connection: connection}, nodeStub{}, issuer,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thumbprint := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	result, err := coordinator.IssueWorkspaceConnection(t.Context(), now, "tenant-a", "user-a", "workspace-a", "runtime-a", thumbprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Endpoint != "https://console.example.test/api/runtime/v1/runtimes/0123456789abcdef0123456789abcdef" ||
+		result.NodeID != "" || result.Relay != nil || result.Access.Token != connection.AccessToken || len(issuer.requests) != 0 {
+		t.Fatalf("Kubernetes Runtime Gateway connection is invalid: %+v", result)
+	}
+}

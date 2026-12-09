@@ -12,14 +12,12 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/domainry/domainry-foundation v0.2.40 h1:03qxM4CG919KSUnSG5NExhs10yClt3MdfVhPfWGfcFk=
 github.com/domainry/domainry-foundation v0.2.40/go.mod h1:v6xy71F8iujYjGxQ5OwfA3Rr0TcVzWi7hYcHPCPU8kk=
-github.com/domainry/domainry-identity-sdk v0.1.57 h1:H0LY5D3QPniWnCUsf/GKV35BwkIzFv67cf7IHkuawTU=
-github.com/domainry/domainry-identity-sdk v0.1.57/go.mod h1:8VsciWc+1j76bvs/GcGEzoeMdzsuXx5sGRt8kNarLws=
 github.com/domainry/domainry-identity-sdk v0.1.58 h1:FOwrNDzTfbFlPbskwwS/5DK1PLPv8PKz7jUWF79J6Cg=
 github.com/domainry/domainry-identity-sdk v0.1.58/go.mod h1:8VsciWc+1j76bvs/GcGEzoeMdzsuXx5sGRt8kNarLws=
 github.com/domainry/domainry-orm v0.1.37 h1:tY4cznkvZRkQXHF292SRzaSjl1xgutxbeUiWBkzH988=
 github.com/domainry/domainry-orm v0.1.37/go.mod h1:gB/ooN737tsBYHbeHqCpngEprvdvZKp0Zygtzv+IPJY=
-github.com/domainry/praxis-identity v0.0.0-20261209134328-14bea6d94c8e h1:2DfDJyMWTacdSAFywhtHtNk/eu3cyIPd+nU2lrev5Ds=
-github.com/domainry/praxis-identity v0.0.0-20261209134328-14bea6d94c8e/go.mod h1:q2Heit/4eZBou3CA0DT+CrSjEqs4nYXMm0HHQI6EbpM=
+github.com/domainry/praxis-identity v0.0.0-20261209150629-937f811d7882 h1:5JqidoLFEDD2djDnI3bXrs0pFLRTLYyh5CtrHnNjykE=
+github.com/domainry/praxis-identity v0.0.0-20261209150629-937f811d7882/go.mod h1:HYThqcDIXXv2z7YjoymoClhJhd2Cl6Z1AsD+who3zoE=
 github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209123815-a25c225cd73b h1:rUhL/rvHURdPlXxdPvk2AX41urC3WfuY9AQhvVEI4m0=
 github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209123815-a25c225cd73b/go.mod h1:n28zjmPspgnrDqO4b6ZdmD37WClBD8wzaYiYEO1StyY=
 github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=

@@ -175,6 +175,8 @@ func (workspacePolicyStub) Profile(string) (protocol.RuntimeProfile, bool) {
 	}, IdleTimeoutSeconds: &idle}, true
 }
 
+func (workspacePolicyStub) RuntimeDriver() domain.DriverKind { return domain.DriverRemoteDocker }
+
 func (workspacePolicyStub) AllowsAgent(provider string, mode protocol.CodingAgentMode) bool {
 	return provider == "codex-acp" && mode == protocol.CodingAgentSmartApprove
 }

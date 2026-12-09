@@ -65,7 +65,7 @@ type RuntimePrincipal struct {
 func (value RuntimePrincipal) Validate(now time.Time) error {
 	now = now.UTC()
 	if !validIdentifier(value.TenantID) || !validIdentifier(value.UserID) || value.RuntimeID.Validate() != nil ||
-		!validIdentifier(value.ExecutionProfile) || value.NodeID == "" || value.NodeID.Validate() != nil ||
+		!validIdentifier(value.ExecutionProfile) || value.NodeID.Validate() != nil ||
 		(Image{Reference: "principal", Digest: value.ImageDigest}).Validate() != nil || value.Audience != RuntimePrincipalAudience ||
 		!validAuthorizationValue(value.FencingRevision) || !validAuthorizationValue(value.AuthorizationRevision) ||
 		!validAuthorizationValue(value.PublicKeyThumbprint) || value.ExpiresAt.IsZero() || !value.ExpiresAt.UTC().After(now) {

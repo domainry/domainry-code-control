@@ -20,6 +20,7 @@ type clusterClient interface {
 	GetNamespace(context.Context, string) (*corev1.Namespace, error)
 	GetServiceAccount(context.Context, string, string) (*corev1.ServiceAccount, error)
 	GetPod(context.Context, string, string) (*corev1.Pod, error)
+	ListPods(context.Context, string, string) (*corev1.PodList, error)
 	CreatePod(context.Context, string, *corev1.Pod) (*corev1.Pod, error)
 	DeletePod(context.Context, string, string, metav1.DeleteOptions) error
 	GetPersistentVolumeClaim(context.Context, string, string) (*corev1.PersistentVolumeClaim, error)
@@ -30,6 +31,8 @@ type clusterClient interface {
 	GetNetworkPolicy(context.Context, string, string) (*networkingv1.NetworkPolicy, error)
 	CreateNetworkPolicy(context.Context, string, *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, error)
 	DeleteNetworkPolicy(context.Context, string, string, metav1.DeleteOptions) error
+	GetConfigMap(context.Context, string, string) (*corev1.ConfigMap, error)
+	UpdateConfigMap(context.Context, string, *corev1.ConfigMap) (*corev1.ConfigMap, error)
 }
 
 type clientSetCluster struct {
@@ -46,6 +49,10 @@ func (cluster clientSetCluster) GetServiceAccount(ctx context.Context, namespace
 
 func (cluster clientSetCluster) GetPod(ctx context.Context, namespace, name string) (*corev1.Pod, error) {
 	return cluster.client.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
+func (cluster clientSetCluster) ListPods(ctx context.Context, namespace, selector string) (*corev1.PodList, error) {
+	return cluster.client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 }
 
 func (cluster clientSetCluster) CreatePod(ctx context.Context, namespace string, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -86,6 +93,14 @@ func (cluster clientSetCluster) CreateNetworkPolicy(ctx context.Context, namespa
 
 func (cluster clientSetCluster) DeleteNetworkPolicy(ctx context.Context, namespace, name string, options metav1.DeleteOptions) error {
 	return cluster.client.NetworkingV1().NetworkPolicies(namespace).Delete(ctx, name, options)
+}
+
+func (cluster clientSetCluster) GetConfigMap(ctx context.Context, namespace, name string) (*corev1.ConfigMap, error) {
+	return cluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
+func (cluster clientSetCluster) UpdateConfigMap(ctx context.Context, namespace string, value *corev1.ConfigMap) (*corev1.ConfigMap, error) {
+	return cluster.client.CoreV1().ConfigMaps(namespace).Update(ctx, value, metav1.UpdateOptions{})
 }
 
 type bootstrapExecutor interface {

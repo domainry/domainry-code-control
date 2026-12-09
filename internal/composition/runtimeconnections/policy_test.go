@@ -1,10 +1,16 @@
 package runtimeconnections
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 )
 
 func TestPolicyRejectsSSRFAndUnregisteredNodeEndpoints(t *testing.T) {
@@ -25,6 +31,47 @@ func TestPolicyRejectsSSRFAndUnregisteredNodeEndpoints(t *testing.T) {
 	}
 	if _, err := policy.ValidateEndpoint("node-b", "http://10.20.30.40:30042"); err == nil {
 		t.Fatal("unregistered Node endpoint accepted")
+	}
+}
+
+func TestKubernetesRegistryPublishesExpiringCapabilityNotRootSecret(t *testing.T) {
+	policy, err := ParsePolicy([]byte(`{"nodes":[{"node_id":"node-a","scheme":"http","host":"10.20.30.40","port_min":30000,"port_max":30100}]}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.kubernetesNamespace = "praxis-runtimes"
+	registry, err := NewRegistry(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
+	secret := []byte(base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	spec := domain.RuntimeSpec{
+		TenantID: "tenant-a", RuntimeID: "runtime-a", OwnerKey: "owner-a", Driver: domain.DriverKubernetes,
+		Image:                   domain.Image{Reference: "registry.example.com/praxis/runtime", Digest: "sha256:" + strings.Repeat("a", 64)},
+		Resources:               domain.ResourceProfile{CPUCount: 2, MemoryBytes: 4 << 30, VolumeBytes: 20 << 30, PIDLimit: 512, IdleTimeout: 30 * time.Minute, ReadOnlyRootFS: true},
+		SecurityProfileRevision: "restricted-v1", NetworkPolicyRevision: "egress-v1", FencingRevision: 1,
+	}
+	observation := domain.Observation{
+		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, Driver: spec.Driver,
+		ImageDigest: spec.Image.Digest, SecurityProfileRevision: spec.SecurityProfileRevision,
+		NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
+		State: domain.StateReady, Endpoint: "http://prx-runtime-0123456789abcdef0123456789abcdef.praxis-runtimes.svc:3000", ObservedAt: now,
+	}
+	owner := domain.Owner{TenantID: spec.TenantID, UserID: "user-a", ExecutionProfile: "standard"}
+	if err := registry.RegisterKubernetesRuntime(owner, spec, observation, secret, now); err != nil {
+		t.Fatal(err)
+	}
+	connection, found := registry.resolve(now, spec.TenantID, string(spec.RuntimeID))
+	if !found || connection.AccessToken == string(secret) || connection.AccessExpiresAt != now.Add(time.Minute) {
+		t.Fatalf("Runtime access capability was not bounded: %+v", connection)
+	}
+	expires := strconv.FormatInt(connection.AccessExpiresAt.UnixMilli(), 10)
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte("praxis-runtime-access-v1:v1:" + expires))
+	expected := "v1." + expires + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(connection.AccessToken), []byte(expected)) {
+		t.Fatal("Runtime access capability signature does not match the Runtime verifier contract")
 	}
 }
 

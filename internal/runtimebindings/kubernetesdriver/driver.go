@@ -116,6 +116,10 @@ func (driver *Driver) Provision(ctx context.Context, request handlers.ProvisionR
 		driver.cleanupProvision(context.Background(), names)
 		return domain.Observation{}, err
 	}
+	if err := driver.reconcileEgressPolicy(ctx); err != nil {
+		driver.cleanupProvision(context.Background(), names)
+		return domain.Observation{}, err
+	}
 	return driver.observation(request.Spec.Identity(), ready)
 }
 
@@ -144,6 +148,9 @@ func (driver *Driver) Stop(ctx context.Context, identity domain.Identity) (domai
 	if err := driver.waitForPodDeletion(ctx, names.pod); err != nil {
 		return domain.Observation{}, err
 	}
+	if err := driver.reconcileEgressPolicy(ctx); err != nil {
+		return domain.Observation{}, err
+	}
 	observation.State = domain.StateStopped
 	observation.Endpoint = ""
 	observation.ObservedAt = driver.now().UTC()
@@ -158,7 +165,13 @@ func (driver *Driver) Remove(ctx context.Context, identity domain.Identity) erro
 	if err != nil {
 		return err
 	}
-	return driver.deleteRuntimeResources(ctx, names)
+	if err := driver.deleteRuntimeResources(ctx, names); err != nil {
+		return err
+	}
+	if err := driver.waitForPodDeletion(ctx, names.pod); err != nil {
+		return err
+	}
+	return driver.reconcileEgressPolicy(ctx)
 }
 
 func (driver *Driver) Inspect(ctx context.Context, identity domain.Identity) (domain.Observation, error) {
@@ -175,6 +188,9 @@ func (driver *Driver) Inspect(ctx context.Context, identity domain.Identity) (do
 	}
 	if err != nil {
 		return domain.Observation{}, normalizeKubernetesError(err)
+	}
+	if err := driver.reconcileEgressPolicy(ctx); err != nil {
+		return domain.Observation{}, err
 	}
 	return driver.observation(identity, pod)
 }
@@ -263,7 +279,7 @@ func (driver *Driver) observation(identity domain.Identity, pod *corev1.Pod) (do
 	if err := validateObservedPodSafety(pod); err != nil {
 		return domain.Observation{}, err
 	}
-	state := observedPodState(pod)
+	state := observedPodState(pod, driver.now().UTC())
 	endpoint := ""
 	if state == domain.StateReady {
 		endpoint = "http://" + names.service + "." + driver.config.Namespace + ".svc:" + strconv.FormatInt(int64(RuntimePort), 10)
@@ -293,10 +309,29 @@ func validateObservedPodSafety(pod *corev1.Pod) error {
 		pod.Spec.ShareProcessNamespace == nil || *pod.Spec.ShareProcessNamespace || len(pod.Spec.Containers) != 1 || len(pod.Spec.InitContainers) != 1 || len(pod.Spec.Volumes) != 3 {
 		return domain.ErrObservationDrift
 	}
+	ownerScope := pod.Labels[labelOwnerScope]
+	if pod.Labels[labelName] != "praxis-runtime" || pod.Labels[labelManagedBy] != "praxis-control" || len(ownerScope) != 64 || !lowerHexValue(ownerScope) ||
+		len(pod.Labels[labelRuntimeScope]) != 64 || !lowerHexValue(pod.Labels[labelRuntimeScope]) {
+		return domain.ErrObservationDrift
+	}
+	volumes := make(map[string]corev1.Volume, len(pod.Spec.Volumes))
 	for _, volume := range pod.Spec.Volumes {
 		if volume.HostPath != nil || volume.Secret != nil || volume.Projected != nil || volume.ConfigMap != nil || volume.DownwardAPI != nil {
 			return domain.ErrObservationDrift
 		}
+		if _, duplicate := volumes[volume.Name]; duplicate {
+			return domain.ErrObservationDrift
+		}
+		volumes[volume.Name] = volume
+	}
+	ownerVolume, ownerFound := volumes[ownerVolumeName]
+	bootstrapVolume, bootstrapFound := volumes[bootstrapVolumeName]
+	temporaryVolume, temporaryFound := volumes[temporaryVolumeName]
+	if !ownerFound || ownerVolume.PersistentVolumeClaim == nil || ownerVolume.PersistentVolumeClaim.ReadOnly ||
+		ownerVolume.PersistentVolumeClaim.ClaimName != "prx-owner-"+ownerScope[:32] || !bootstrapFound || bootstrapVolume.EmptyDir == nil ||
+		bootstrapVolume.EmptyDir.Medium != corev1.StorageMediumMemory || !temporaryFound || temporaryVolume.EmptyDir == nil ||
+		temporaryVolume.EmptyDir.Medium != corev1.StorageMediumMemory {
+		return domain.ErrObservationDrift
 	}
 	for _, container := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
 		security := container.SecurityContext
@@ -311,6 +346,37 @@ func validateObservedPodSafety(pod *corev1.Pod) error {
 				return domain.ErrObservationDrift
 			}
 		}
+		if container.Name == runtimeContainerName {
+			if validateRuntimeEnvironment(container.Env) != nil {
+				return domain.ErrObservationDrift
+			}
+		} else if container.Name != ownerInitContainerName || len(container.Env) != 0 {
+			return domain.ErrObservationDrift
+		}
+	}
+	return nil
+}
+
+func validateRuntimeEnvironment(values []corev1.EnvVar) error {
+	expected := map[string]string{
+		"HOME": OwnerHomePath, "GOOSE_PATH_ROOT": OwnerRuntimePath + "/goose",
+		"HTTPS_PROXY": "http://praxis-egress:32100", "NO_PROXY": "127.0.0.1,localhost",
+		"PRAXIS_RUNTIME_BOOTSTRAP_PATH": BootstrapFilePath, "PRAXIS_WORKSPACES_ROOT": WorkspacesPath,
+		"XDG_CONFIG_HOME": OwnerRuntimePath + "/config", "XDG_DATA_HOME": OwnerRuntimePath + "/data",
+		"https_proxy": "http://praxis-egress:32100", "no_proxy": "127.0.0.1,localhost",
+	}
+	if len(values) != len(expected) {
+		return domain.ErrObservationDrift
+	}
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if value.ValueFrom != nil || expected[value.Name] != value.Value {
+			return domain.ErrObservationDrift
+		}
+		if _, duplicate := seen[value.Name]; duplicate {
+			return domain.ErrObservationDrift
+		}
+		seen[value.Name] = struct{}{}
 	}
 	return nil
 }
@@ -324,9 +390,12 @@ func containsCapability(values []corev1.Capability, expected corev1.Capability) 
 	return false
 }
 
-func observedPodState(pod *corev1.Pod) domain.RuntimeState {
+func observedPodState(pod *corev1.Pod, now time.Time) domain.RuntimeState {
 	if pod.DeletionTimestamp != nil {
 		return domain.StateStopping
+	}
+	if !pod.CreationTimestamp.IsZero() && now.After(pod.CreationTimestamp.Time.UTC().Add(2*time.Minute)) && !podReady(pod) {
+		return domain.StateFailed
 	}
 	switch pod.Status.Phase {
 	case corev1.PodPending:

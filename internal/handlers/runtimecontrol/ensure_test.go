@@ -15,7 +15,7 @@ func TestEnsureRuntimeReusesMatchingRuntimeAndDoesNotProvision(t *testing.T) {
 	capabilities := &fakeEnsureCapabilities{reserved: spec}
 	driver := &fakeDriver{inspection: observation}
 
-	result, err := EnsureRuntime(t.Context(), capabilities, driver, EnsureRuntimeInput{
+	result, err := EnsureRuntime(t.Context(), capabilities, capabilities, driver, EnsureRuntimeInput{
 		Owner: domain.Owner{TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard"}, Desired: spec,
 	})
 	if err != nil || result != observation {
@@ -31,7 +31,7 @@ func TestEnsureRuntimeProvisionsOnlyWhenInspectReportsNotFound(t *testing.T) {
 	capabilities := &fakeEnsureCapabilities{reserved: spec}
 	driver := &fakeDriver{inspectError: ErrRuntimeNotFound, provisioned: handlerObservation(spec)}
 
-	if _, err := EnsureRuntime(t.Context(), capabilities, driver, EnsureRuntimeInput{
+	if _, err := EnsureRuntime(t.Context(), capabilities, capabilities, driver, EnsureRuntimeInput{
 		Owner: domain.Owner{TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard"}, Desired: spec,
 	}); err != nil {
 		t.Fatal(err)
@@ -46,11 +46,29 @@ func TestEnsureRuntimeDoesNotProvisionWhenBootstrapIssuanceFails(t *testing.T) {
 	capabilities := &fakeEnsureCapabilities{reserved: spec, bootstrapError: errors.New("identity unavailable")}
 	driver := &fakeDriver{inspectError: ErrRuntimeNotFound}
 
-	_, err := EnsureRuntime(t.Context(), capabilities, driver, EnsureRuntimeInput{
+	_, err := EnsureRuntime(t.Context(), capabilities, capabilities, driver, EnsureRuntimeInput{
 		Owner: domain.Owner{TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard"}, Desired: spec,
 	})
 	if err == nil || driver.provisionCalls != 0 || capabilities.bootstrapCalls != 1 || capabilities.failures != 1 {
 		t.Fatalf("err=%v provision=%d bootstrap=%d failures=%d", err, driver.provisionCalls, capabilities.bootstrapCalls, capabilities.failures)
+	}
+}
+
+func TestEnsureRuntimeReplacesFailedRuntimeBeforeIssuingNewBootstrap(t *testing.T) {
+	spec := handlerSpec()
+	failed := handlerObservation(spec)
+	failed.State = domain.StateFailed
+	failed.Endpoint = ""
+	capabilities := &fakeEnsureCapabilities{reserved: spec}
+	driver := &fakeDriver{inspection: failed, provisioned: handlerObservation(spec)}
+
+	if _, err := EnsureRuntime(t.Context(), capabilities, capabilities, driver, EnsureRuntimeInput{
+		Owner: domain.Owner{TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard"}, Desired: spec,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if driver.removeCalls != 1 || driver.provisionCalls != 1 || capabilities.bootstrapCalls != 1 || driver.bootstrapDeliveries != 1 {
+		t.Fatalf("remove=%d provision=%d bootstrap=%d deliveries=%d", driver.removeCalls, driver.provisionCalls, capabilities.bootstrapCalls, driver.bootstrapDeliveries)
 	}
 }
 
@@ -61,7 +79,7 @@ func TestEnsureRuntimeFailsClosedOnDriverDrift(t *testing.T) {
 	capabilities := &fakeEnsureCapabilities{reserved: spec}
 	driver := &fakeDriver{inspection: drifted}
 
-	_, err := EnsureRuntime(t.Context(), capabilities, driver, EnsureRuntimeInput{
+	_, err := EnsureRuntime(t.Context(), capabilities, capabilities, driver, EnsureRuntimeInput{
 		Owner: domain.Owner{TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard"}, Desired: spec,
 	})
 	if !errors.Is(err, domain.ErrObservationDrift) || capabilities.failures != 1 || capabilities.observations != 0 {
@@ -81,7 +99,7 @@ func (value *fakeEnsureCapabilities) Reserve(context.Context, domain.Owner, doma
 	return value.reserved, nil
 }
 
-func (value *fakeEnsureCapabilities) IssueBootstrap(context.Context, domain.RuntimeSpec) (RuntimeBootstrap, error) {
+func (value *fakeEnsureCapabilities) IssueBootstrap(context.Context, domain.Owner, domain.RuntimeSpec) (RuntimeBootstrap, error) {
 	value.bootstrapCalls++
 	if value.bootstrapError != nil {
 		return nil, value.bootstrapError
@@ -106,6 +124,7 @@ type fakeDriver struct {
 	inspectCalls        int
 	provisionCalls      int
 	bootstrapDeliveries int
+	removeCalls         int
 }
 
 func (value *fakeDriver) Provision(ctx context.Context, request ProvisionRequest) (domain.Observation, error) {
@@ -129,7 +148,10 @@ func (value *fakeDriver) Stop(context.Context, domain.Identity) (domain.Observat
 	return domain.Observation{}, nil
 }
 
-func (value *fakeDriver) Remove(context.Context, domain.Identity) error { return nil }
+func (value *fakeDriver) Remove(context.Context, domain.Identity) error {
+	value.removeCalls++
+	return nil
+}
 
 func (value *fakeDriver) Inspect(context.Context, domain.Identity) (domain.Observation, error) {
 	value.inspectCalls++

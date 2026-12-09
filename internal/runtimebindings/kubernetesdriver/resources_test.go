@@ -46,6 +46,14 @@ func TestRuntimePodUsesRestrictedCredentialFreeShape(t *testing.T) {
 			}
 		}
 	}
+	runtimeEnvironment := make(map[string]string, len(pod.Spec.Containers[0].Env))
+	for _, environment := range pod.Spec.Containers[0].Env {
+		runtimeEnvironment[environment.Name] = environment.Value
+	}
+	if runtimeEnvironment["HTTPS_PROXY"] != "http://praxis-egress:32100" || runtimeEnvironment["https_proxy"] != "http://praxis-egress:32100" ||
+		runtimeEnvironment["NO_PROXY"] != "127.0.0.1,localhost" || runtimeEnvironment["no_proxy"] != "127.0.0.1,localhost" {
+		t.Fatalf("Runtime Pod proxy boundary is invalid: %+v", runtimeEnvironment)
+	}
 }
 
 func TestRuntimeNetworkPolicyOnlyAllowsControlDNSAndEgressGateway(t *testing.T) {
@@ -92,9 +100,12 @@ func testConfig() Config {
 	return Config{
 		Namespace: "praxis-runtimes", ServiceAccountName: "praxis-runtime", StorageClassName: "encrypted-rwo", RuntimeClassName: "praxis-runtime",
 		PodSecurityVersion: "v1.37", SecurityProfileRevision: "restricted-v1", NetworkPolicyRevision: "egress-v1", EphemeralStorageBytes: 2 << 30,
-		ControlPeer:       PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "praxis-system"}, PodLabels: map[string]string{"app.kubernetes.io/name": "praxis-control"}},
-		EgressGatewayPeer: PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "praxis-system"}, PodLabels: map[string]string{"app.kubernetes.io/name": "praxis-egress"}},
-		DNSPeer:           PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "kube-system"}, PodLabels: map[string]string{"k8s-app": "kube-dns"}},
+		ControlPeer:           PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "praxis-system"}, PodLabels: map[string]string{"app.kubernetes.io/name": "praxis-control"}},
+		RuntimeGatewayPeer:    PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "praxis-runtimes"}, PodLabels: map[string]string{"app": "praxis-runtime-gateway"}},
+		EgressGatewayPeer:     PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "praxis-system"}, PodLabels: map[string]string{"app.kubernetes.io/name": "praxis-egress"}},
+		DNSPeer:               PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "kube-system"}, PodLabels: map[string]string{"k8s-app": "kube-dns"}},
+		EgressPolicyConfigMap: "praxis-runtime-egress-policy",
+		EgressDestinations:    []string{"api.openai.com"},
 	}
 }
 

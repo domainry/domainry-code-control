@@ -32,7 +32,7 @@ func ConfigFromEnvironment() (Config, error) {
 		development = parsed
 	}
 	config := Config{
-		Endpoint:        strings.TrimSpace(os.Getenv("IDENTITY_ENDPOINT")),
+		Endpoint:        strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_RUNTIME_IDENTITY_ENDPOINT")),
 		KeyID:           strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_WORKLOAD_KEY_ID")),
 		PrivateKeyFile:  strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_WORKLOAD_PRIVATE_KEY_FILE")),
 		Development:     development,
@@ -113,7 +113,7 @@ func (client *Client) IssueRuntimeBootstrap(
 	now time.Time,
 ) (domain.RuntimeIdentityBootstrap, error) {
 	if client == nil || client.identity == nil || ctx == nil || owner.Validate() != nil || spec.Validate() != nil ||
-		owner.TenantID != spec.TenantID || spec.Driver != domain.DriverRemoteDocker || now.IsZero() {
+		owner.TenantID != spec.TenantID || now.IsZero() {
 		return domain.RuntimeIdentityBootstrap{}, domain.ErrInvalid
 	}
 	fencingToken, err := identity.RuntimeFencingToken(string(spec.RuntimeID), string(spec.OwnerKey), spec.FencingRevision)

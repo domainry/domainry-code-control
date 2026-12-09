@@ -7,11 +7,14 @@ import (
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 )
 
-type EnsureRuntimeCapabilities interface {
+type EnsureRuntimePersistence interface {
 	Reserve(context.Context, domain.Owner, domain.RuntimeSpec) (domain.RuntimeSpec, error)
-	IssueBootstrap(context.Context, domain.RuntimeSpec) (RuntimeBootstrap, error)
 	RecordObservation(context.Context, domain.Observation) error
 	RecordProvisionFailure(context.Context, domain.Identity) error
+}
+
+type RuntimeBootstrapAuthority interface {
+	IssueBootstrap(context.Context, domain.Owner, domain.RuntimeSpec) (RuntimeBootstrap, error)
 }
 
 type EnsureRuntimeInput struct {
@@ -21,14 +24,15 @@ type EnsureRuntimeInput struct {
 
 func EnsureRuntime(
 	ctx context.Context,
-	capabilities EnsureRuntimeCapabilities,
+	persistence EnsureRuntimePersistence,
+	bootstrapAuthority RuntimeBootstrapAuthority,
 	driver RuntimeDriver,
 	input EnsureRuntimeInput,
 ) (domain.Observation, error) {
-	if capabilities == nil || driver == nil || input.Owner.Validate() != nil || input.Desired.Validate() != nil || input.Owner.TenantID != input.Desired.TenantID {
+	if persistence == nil || bootstrapAuthority == nil || driver == nil || input.Owner.Validate() != nil || input.Desired.Validate() != nil || input.Owner.TenantID != input.Desired.TenantID {
 		return domain.Observation{}, domain.ErrInvalid
 	}
-	desired, err := capabilities.Reserve(ctx, input.Owner, input.Desired)
+	desired, err := persistence.Reserve(ctx, input.Owner, input.Desired)
 	if err != nil {
 		return domain.Observation{}, err
 	}
@@ -37,27 +41,34 @@ func EnsureRuntime(
 	}
 
 	observation, err := driver.Inspect(ctx, desired.Identity())
+	if err == nil && (observation.State == domain.StateFailed || observation.State == domain.StateStopped) {
+		if removeErr := driver.Remove(ctx, desired.Identity()); removeErr != nil && !errors.Is(removeErr, ErrRuntimeNotFound) {
+			_ = persistence.RecordProvisionFailure(ctx, desired.Identity())
+			return domain.Observation{}, removeErr
+		}
+		err = ErrRuntimeNotFound
+	}
 	if errors.Is(err, ErrRuntimeNotFound) {
-		bootstrap, bootstrapErr := capabilities.IssueBootstrap(ctx, desired)
+		bootstrap, bootstrapErr := bootstrapAuthority.IssueBootstrap(ctx, input.Owner, desired)
 		if bootstrapErr != nil {
-			_ = capabilities.RecordProvisionFailure(ctx, desired.Identity())
+			_ = persistence.RecordProvisionFailure(ctx, desired.Identity())
 			return domain.Observation{}, bootstrapErr
 		}
 		if bootstrap == nil {
-			_ = capabilities.RecordProvisionFailure(ctx, desired.Identity())
+			_ = persistence.RecordProvisionFailure(ctx, desired.Identity())
 			return domain.Observation{}, domain.ErrInvalid
 		}
 		observation, err = driver.Provision(ctx, ProvisionRequest{Spec: desired, Bootstrap: bootstrap})
 	}
 	if err != nil {
-		_ = capabilities.RecordProvisionFailure(ctx, desired.Identity())
+		_ = persistence.RecordProvisionFailure(ctx, desired.Identity())
 		return domain.Observation{}, err
 	}
 	if err := desired.Accepts(observation); err != nil {
-		_ = capabilities.RecordProvisionFailure(ctx, desired.Identity())
+		_ = persistence.RecordProvisionFailure(ctx, desired.Identity())
 		return domain.Observation{}, err
 	}
-	if err := capabilities.RecordObservation(ctx, observation); err != nil {
+	if err := persistence.RecordObservation(ctx, observation); err != nil {
 		return domain.Observation{}, err
 	}
 	return observation, nil
