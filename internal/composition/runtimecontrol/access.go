@@ -16,7 +16,7 @@ import (
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 	"github.com/domainry/praxis-identity/securefile"
-	protocol "github.com/domainry/praxis-protocol/go/v4"
+	protocol "github.com/domainry/praxis-protocol/go/v5"
 )
 
 const runtimeAccessKeyBytes = 32

@@ -107,9 +107,42 @@ func (repository *SQLRepository) RegisterNode(
 	return transaction.Commit(ctx)
 }
 
-func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value domain.NodeHeartbeatCommit) error {
+func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value domain.NodeHeartbeatCommit) (returnedErr error) {
 	if repository == nil || ctx == nil || value.Validate() != nil || value.Sequence > math.MaxInt64 || value.ExpectedSequence > math.MaxInt64 {
 		return domain.ErrInvalid
+	}
+	transaction, err := repository.profile.BeginWrite(ctx, repository.database)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if returnedErr != nil {
+			_ = transaction.Rollback(ctx)
+		}
+	}()
+	deleteStatement, deleteArguments, err := query.NewDeleteBuilder(repository.renderer, launchReceiptTable).
+		Where(query.Equal("node_id", string(value.NodeID))).Build()
+	if err != nil {
+		return err
+	}
+	if _, err := transaction.ExecContext(ctx, deleteStatement, deleteArguments...); err != nil {
+		return err
+	}
+	for _, receipt := range value.LaunchReceipts {
+		statement, arguments, err := query.NewInsertBuilder(repository.renderer, launchReceiptTable).Columns(
+			"tenant_id", "runtime_id", "owner_key", "node_id", "driver", "image_digest", "security_profile_revision", "network_policy_revision",
+			"fencing_revision", "workload_id", "volume_id", "network_id", "launched_at_ms", "observed_at_ms",
+		).Values(
+			receipt.TenantID, string(receipt.RuntimeID), string(receipt.OwnerKey), string(receipt.NodeID), string(receipt.Driver), receipt.ImageDigest,
+			receipt.SecurityProfileRevision, receipt.NetworkPolicyRevision, int64(receipt.FencingRevision), receipt.WorkloadID, receipt.VolumeID,
+			receipt.NetworkID, receipt.LaunchedAt.UTC().UnixMilli(), receipt.ObservedAt.UTC().UnixMilli(),
+		).Build()
+		if err != nil {
+			return err
+		}
+		if _, err := transaction.ExecContext(ctx, statement, arguments...); err != nil {
+			return err
+		}
 	}
 	statement, arguments, err := query.NewUpdateBuilder(repository.renderer, nodeTable).
 		Set("heartbeat_sequence", int64(value.Sequence)).Set("status", value.Status).Set("capabilities_json", string(value.CapabilitiesJSON)).
@@ -118,7 +151,7 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 	if err != nil {
 		return err
 	}
-	result, err := repository.database.ExecContext(ctx, statement, arguments...)
+	result, err := transaction.ExecContext(ctx, statement, arguments...)
 	if err != nil {
 		return err
 	}
@@ -126,5 +159,5 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 	if err != nil || changed != 1 {
 		return handlers.ErrNodeAuthentication
 	}
-	return nil
+	return transaction.Commit(ctx)
 }

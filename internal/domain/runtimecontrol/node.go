@@ -24,6 +24,7 @@ type NodeHeartbeatCommit struct {
 	Sequence         uint64
 	Status           string
 	CapabilitiesJSON []byte
+	LaunchReceipts   []RuntimeLaunchReceipt
 	ObservedAt       time.Time
 }
 
@@ -32,5 +33,35 @@ func (value NodeHeartbeatCommit) Validate() error {
 		!validIdentifier(value.Status) || len(value.CapabilitiesJSON) == 0 || len(value.CapabilitiesJSON) > 256<<10 || value.ObservedAt.IsZero() {
 		return ErrInvalid
 	}
+	if len(value.LaunchReceipts) > 4096 {
+		return ErrInvalid
+	}
+	runtimes := make(map[RuntimeID]struct{}, len(value.LaunchReceipts))
+	workloads := make(map[string]struct{}, len(value.LaunchReceipts))
+	volumes := make(map[string]struct{}, len(value.LaunchReceipts))
+	networks := make(map[string]struct{}, len(value.LaunchReceipts))
+	for _, receipt := range value.LaunchReceipts {
+		if receipt.Validate() != nil || receipt.NodeID != value.NodeID || !receipt.ObservedAt.Equal(value.ObservedAt) ||
+			containsRuntimeReceipt(runtimes, receipt.RuntimeID) || containsReceiptResource(workloads, receipt.WorkloadID) ||
+			containsReceiptResource(volumes, receipt.VolumeID) || containsReceiptResource(networks, receipt.NetworkID) {
+			return ErrInvalid
+		}
+	}
 	return nil
+}
+
+func containsRuntimeReceipt(values map[RuntimeID]struct{}, value RuntimeID) bool {
+	if _, found := values[value]; found {
+		return true
+	}
+	values[value] = struct{}{}
+	return false
+}
+
+func containsReceiptResource(values map[string]struct{}, value string) bool {
+	if _, found := values[value]; found {
+		return true
+	}
+	values[value] = struct{}{}
+	return false
 }

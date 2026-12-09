@@ -10,7 +10,7 @@ import (
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v4"
+	protocol "github.com/domainry/praxis-protocol/go/v5"
 )
 
 type NodeHeartbeatCapabilities interface {
@@ -91,6 +91,7 @@ func ProcessNodeHeartbeat(
 		return protocol.NodeHeartbeatResponse{}, err
 	}
 	publishedConnections := make([]RuntimeConnection, 0, len(request.ObservedRuntimes))
+	launchReceipts := make([]domain.RuntimeLaunchReceipt, 0, len(request.ObservedRuntimes))
 	for _, observation := range request.ObservedRuntimes {
 		lease, found := leases[string(observation.Runtime.RuntimeID)]
 		if !found || !validProtocolRuntimeStatus(observation.Runtime.Status) || lease != observation.Runtime.Lease || observation.Runtime.NodeID != request.NodeID ||
@@ -103,7 +104,7 @@ func ProcessNodeHeartbeat(
 			Audience: domain.RuntimePrincipalAudience,
 		}
 		if observation.Runtime.Status == protocol.RuntimeReady {
-			if observation.PrincipalAccess == nil || observation.Access == nil || observation.ControlAccess == nil || observation.ControlEndpoint == nil {
+			if observation.LaunchReceipt == nil || observation.PrincipalAccess == nil || observation.Access == nil || observation.ControlAccess == nil || observation.ControlEndpoint == nil {
 				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
 			}
 			input.AccessToken = observation.PrincipalAccess.DPoPAccessToken
@@ -116,6 +117,11 @@ func ProcessNodeHeartbeat(
 				!principalAccessMatches(*observation.PrincipalAccess, principal) {
 				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
 			}
+			receipt, err := validateRuntimeLaunchReceipt(*observation.LaunchReceipt, observation, assignment.Spec, now)
+			if err != nil {
+				return protocol.NodeHeartbeatResponse{}, err
+			}
+			launchReceipts = append(launchReceipts, receipt)
 			publishedConnections = append(publishedConnections, RuntimeConnection{
 				TenantID: assignment.Owner.TenantID, UserID: assignment.Owner.UserID, ExecutionProfile: assignment.Owner.ExecutionProfile,
 				RuntimeID: string(assignment.Spec.RuntimeID), NodeID: string(assignment.Spec.NodeID), Endpoint: *observation.ControlEndpoint,
@@ -126,7 +132,7 @@ func ProcessNodeHeartbeat(
 				SupportsEncryptedRelay: request.Capabilities.SupportsEncryptedRelay,
 			})
 		} else {
-			if observation.PrincipalAccess != nil || observation.Access != nil || observation.ControlAccess != nil || observation.ControlEndpoint != nil {
+			if observation.LaunchReceipt != nil || observation.PrincipalAccess != nil || observation.Access != nil || observation.ControlAccess != nil || observation.ControlEndpoint != nil {
 				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
 			}
 			owner, spec, err := capabilities.ResolveRuntimeAssignment(ctx, input.RuntimeID, input.OwnerKey, input.NodeID, input.FencingRevision)
@@ -145,7 +151,7 @@ func ProcessNodeHeartbeat(
 	}
 	commit := domain.NodeHeartbeatCommit{
 		NodeID: domain.NodeID(request.NodeID), ExpectedSequence: registration.HeartbeatSequence, Sequence: request.Sequence,
-		Status: string(request.Status), CapabilitiesJSON: capabilitiesJSON, ObservedAt: now.UTC(),
+		Status: string(request.Status), CapabilitiesJSON: capabilitiesJSON, LaunchReceipts: launchReceipts, ObservedAt: now.UTC(),
 	}
 	durableCommands, delivered, err := prepareDurableNodeCommands(ctx, capabilities, authority, request, now)
 	if err != nil {
@@ -167,6 +173,35 @@ func ProcessNodeHeartbeat(
 	return protocol.NodeHeartbeatResponse{
 		AcknowledgedSequence: request.Sequence, AcknowledgedAt: protocol.UnixMillis(now.UTC().UnixMilli()), Commands: durableCommands,
 	}, nil
+}
+
+func validateRuntimeLaunchReceipt(
+	receipt protocol.RuntimeLaunchReceipt,
+	observation protocol.RuntimeObservation,
+	spec domain.RuntimeSpec,
+	now time.Time,
+) (domain.RuntimeLaunchReceipt, error) {
+	launchedAt := time.UnixMilli(int64(receipt.LaunchedAt)).UTC()
+	runtimeCreatedAt := time.UnixMilli(int64(observation.Runtime.CreatedAt)).UTC()
+	expectedVolumeID := fmt.Sprintf("praxis-owner-%x-data", sha256.Sum256([]byte(spec.OwnerKey)))
+	if receipt.RuntimeID != protocol.RuntimeID(spec.RuntimeID) || receipt.NodeID != protocol.NodeID(spec.NodeID) ||
+		receipt.Driver != protocol.RuntimeDriverDocker || receipt.ImageDigest != spec.Image.Digest ||
+		receipt.SecurityProfileRevision != spec.SecurityProfileRevision || receipt.NetworkPolicyRevision != spec.NetworkPolicyRevision ||
+		receipt.FencingToken != spec.FencingRevision || receipt.VolumeID != expectedVolumeID ||
+		launchedAt.Before(runtimeCreatedAt.Add(-time.Minute)) || launchedAt.After(now.UTC()) {
+		return domain.RuntimeLaunchReceipt{}, domain.ErrObservationDrift
+	}
+	value := domain.RuntimeLaunchReceipt{
+		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, NodeID: spec.NodeID,
+		Driver: spec.Driver, ImageDigest: receipt.ImageDigest, SecurityProfileRevision: receipt.SecurityProfileRevision,
+		NetworkPolicyRevision: receipt.NetworkPolicyRevision, FencingRevision: receipt.FencingToken,
+		WorkloadID: receipt.WorkloadID, VolumeID: receipt.VolumeID, NetworkID: receipt.NetworkID,
+		LaunchedAt: launchedAt, ObservedAt: now.UTC(),
+	}
+	if value.Validate() != nil {
+		return domain.RuntimeLaunchReceipt{}, domain.ErrObservationDrift
+	}
+	return value, nil
 }
 
 func prepareDurableNodeCommands(
@@ -231,6 +266,8 @@ func buildDurableNodeCommand(
 					CPUMillis: uint32(command.Spec.Resources.CPUCount) * 1000, MemoryBytes: uint64(command.Spec.Resources.MemoryBytes),
 					VolumeBytes: uint64(command.Spec.Resources.VolumeBytes), PIDsLimit: command.Spec.Resources.PIDLimit,
 				},
+				SecurityProfileRevision: command.Spec.SecurityProfileRevision,
+				NetworkPolicyRevision:   command.Spec.NetworkPolicyRevision,
 			},
 		})
 	case domain.CommandStart:
