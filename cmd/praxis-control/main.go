@@ -223,7 +223,7 @@ func run() error {
 		AllowedOrigins: origins,
 		Development:    identityConfig.Development,
 		Snapshots:      snapshotApplication,
-	}, identity.Authenticator(), repository, repository, repository)
+	}, identity.Authenticator(), identity.Authorization(), repository, repository, repository)
 	if err != nil {
 		return err
 	}

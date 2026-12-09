@@ -74,15 +74,3 @@ func permissionDefinition(key, label, description, zhLabel, zhDescription, jaLab
 		},
 	}
 }
-
-func ManagementEndpointPolicies() []ManagementEndpointPolicy {
-	result := make([]ManagementEndpointPolicy, len(managementPolicies))
-	for index, policy := range managementPolicies {
-		result[index] = policy
-		result[index].AllowedQuery = make(map[string]struct{}, len(policy.AllowedQuery))
-		for key := range policy.AllowedQuery {
-			result[index].AllowedQuery[key] = struct{}{}
-		}
-	}
-	return result
-}

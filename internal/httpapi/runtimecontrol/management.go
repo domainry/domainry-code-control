@@ -30,50 +30,130 @@ const (
 	PermissionRepositoryConnectionManage = "code.repository_connections.manage"
 	PermissionRepositoryBindingManage    = "code.repository_bindings.manage"
 	PermissionRuntimeSnapshotManage      = "code.runtime_snapshots.manage"
+	managementAudience                   = "praxis-control"
+	managementMinimumACR                 = "identity.authenticated"
 	readRequestsPerMinute                = int64(120)
 	writeRequestsPerMinute               = int64(30)
 	maximumManagementBodyBytes           = int64(16 << 10)
 )
 
 type ManagementEndpointPolicy struct {
-	ID             string
-	Method         string
-	Path           string
-	Permission     string
-	AllowedQuery   map[string]struct{}
-	RateLimit      int64
-	RateWindow     time.Duration
-	CredentialMode string
-	CSRFMode       string
-	BodyLimit      int64
+	protocol.ManagementEndpointSecurityPolicy
+	AllowedQuery map[string]struct{}
 }
 
-var managementPolicies = []ManagementEndpointPolicy{
-	{
-		ID: "control.runtime.list", Method: http.MethodGet, Path: ManagementBasePath + "/runtimes", Permission: PermissionControlResourceRead,
-		AllowedQuery: stringSet("page", "page_size", "sort", "direction", "state", "driver", "user_id", "execution_profile"),
-		RateLimit:    readRequestsPerMinute, RateWindow: time.Minute, CredentialMode: "bearer_only", CSRFMode: "not_applicable_bearer_only",
-	},
-	{
-		ID: "control.workspace.list", Method: http.MethodGet, Path: ManagementBasePath + "/workspaces", Permission: PermissionControlResourceRead,
-		AllowedQuery: stringSet("page", "page_size", "sort", "direction", "state", "runtime_id", "user_id", "execution_profile"),
-		RateLimit:    readRequestsPerMinute, RateWindow: time.Minute, CredentialMode: "bearer_only", CSRFMode: "not_applicable_bearer_only",
-	},
-	{
-		ID: "control.git_connection.create", Method: http.MethodPost, Path: ManagementBasePath + "/git-connections", Permission: PermissionRepositoryConnectionManage,
-		AllowedQuery: stringSet(), RateLimit: writeRequestsPerMinute, RateWindow: time.Minute, CredentialMode: "bearer_only",
-		CSRFMode: "not_applicable_bearer_only", BodyLimit: maximumManagementBodyBytes,
-	},
-	{
-		ID: "control.repository_binding.create", Method: http.MethodPost, Path: ManagementBasePath + "/repository-bindings", Permission: PermissionRepositoryBindingManage,
-		AllowedQuery: stringSet(), RateLimit: writeRequestsPerMinute, RateWindow: time.Minute, CredentialMode: "bearer_only",
-		CSRFMode: "not_applicable_bearer_only", BodyLimit: maximumManagementBodyBytes,
-	},
-	{
-		ID: "control.runtime_snapshot.create", Method: http.MethodPost, Path: ManagementBasePath + "/runtime-snapshots", Permission: PermissionRuntimeSnapshotManage,
-		AllowedQuery: stringSet(), RateLimit: writeRequestsPerMinute, RateWindow: time.Minute, CredentialMode: "bearer_only",
-		CSRFMode: "not_applicable_bearer_only", BodyLimit: maximumManagementBodyBytes,
-	},
+var managementPolicyTemplates = []ManagementEndpointPolicy{
+	readManagementPolicy(
+		"control.runtime.list", ManagementBasePath+"/runtimes", PermissionControlResourceRead, "control.runtime.list.v1", "control.runtime.listed",
+		stringSet("page", "page_size", "sort", "direction", "state", "driver", "user_id", "execution_profile"),
+	),
+	readManagementPolicy(
+		"control.workspace.list", ManagementBasePath+"/workspaces", PermissionControlResourceRead, "control.workspace.list.v1", "control.workspace.listed",
+		stringSet("page", "page_size", "sort", "direction", "state", "runtime_id", "user_id", "execution_profile"),
+	),
+	mutationManagementPolicy(
+		"control.git_connection.create", protocol.ManagementEndpointWrite, ManagementBasePath+"/git-connections", PermissionRepositoryConnectionManage,
+		"control.git_connection.create.v1", "control.git_connection.created", []protocol.ManagementFieldPolicy{
+			managementField("/connection_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementEnumField("/provider", "github", "gitlab", "gitea", "public"),
+			managementURLField("/upstream_origin", "https"),
+			managementField("/credential_secret_id", protocol.ManagementContentOpaqueID, 0, 191),
+			managementField("/credential_grant_id", protocol.ManagementContentOpaqueID, 0, 191),
+		},
+	),
+	mutationManagementPolicy(
+		"control.repository_binding.create", protocol.ManagementEndpointWrite, ManagementBasePath+"/repository-bindings", PermissionRepositoryBindingManage,
+		"control.repository_binding.create.v1", "control.repository_binding.created", []protocol.ManagementFieldPolicy{
+			managementField("/repository_binding_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/connection_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/repository_path", protocol.ManagementContentPlainText, 1, 512),
+			managementField("/default_branch", protocol.ManagementContentPlainText, 0, 255),
+			managementEnumField("/access", "read_only", "read_write"),
+		},
+	),
+	mutationManagementPolicy(
+		"control.runtime_snapshot.create", protocol.ManagementEndpointAction, ManagementBasePath+"/runtime-snapshots", PermissionRuntimeSnapshotManage,
+		"control.runtime_snapshot.create.v1", "control.runtime_snapshot.requested", []protocol.ManagementFieldPolicy{
+			managementField("/command_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/runtime_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/snapshot_id", protocol.ManagementContentOpaqueID, 1, 191),
+		},
+	),
+}
+
+func readManagementPolicy(id, path, permission, dtoPolicyID, successEvent string, allowedQuery map[string]struct{}) ManagementEndpointPolicy {
+	resource, action := splitManagementPermission(permission)
+	return ManagementEndpointPolicy{
+		ManagementEndpointSecurityPolicy: protocol.ManagementEndpointSecurityPolicy{
+			ContractVersion: protocol.ManagementEndpointSecurityContractVersion, ID: id, Kind: protocol.ManagementEndpointRead,
+			Method: protocol.ManagementMethodGet, PathPattern: path, Audience: managementAudience,
+			ExactPermission: protocol.ManagementPermission{Resource: resource, Action: action},
+			Assurance:       protocol.ManagementAssurancePolicy{MinimumACR: managementMinimumACR},
+			CredentialMode:  protocol.ManagementCredentialBearerOnly,
+			CORS:            protocol.ManagementCORSPolicy{Mode: protocol.ManagementCORSExactOrigins},
+			CSRF:            protocol.ManagementCSRFNotApplicableBearerOnly,
+			Body:            protocol.ManagementBodyPolicy{DTOPolicyID: dtoPolicyID},
+			Idempotency:     protocol.ManagementIdempotencyNotApplicable,
+			RateLimit:       protocol.ManagementRateLimitPolicy{MaximumRequests: uint64(readRequestsPerMinute), WindowSeconds: 60},
+			Audit:           protocol.ManagementAuditPolicy{SuccessEvent: successEvent, RejectionEvent: "control.management.rejected"},
+		},
+		AllowedQuery: allowedQuery,
+	}
+}
+
+func mutationManagementPolicy(
+	id string,
+	kind protocol.ManagementEndpointKind,
+	path string,
+	permission string,
+	dtoPolicyID string,
+	successEvent string,
+	fields []protocol.ManagementFieldPolicy,
+) ManagementEndpointPolicy {
+	resource, action := splitManagementPermission(permission)
+	contentType := "application/json"
+	return ManagementEndpointPolicy{
+		ManagementEndpointSecurityPolicy: protocol.ManagementEndpointSecurityPolicy{
+			ContractVersion: protocol.ManagementEndpointSecurityContractVersion, ID: id, Kind: kind,
+			Method: protocol.ManagementMethodPost, PathPattern: path, Audience: managementAudience,
+			ExactPermission: protocol.ManagementPermission{Resource: resource, Action: action},
+			Assurance:       protocol.ManagementAssurancePolicy{MinimumACR: managementMinimumACR, ReauthorizationRequired: true},
+			CredentialMode:  protocol.ManagementCredentialBearerOnly,
+			CORS:            protocol.ManagementCORSPolicy{Mode: protocol.ManagementCORSExactOrigins},
+			CSRF:            protocol.ManagementCSRFNotApplicableBearerOnly,
+			Body: protocol.ManagementBodyPolicy{
+				MaximumBytes: uint64(maximumManagementBodyBytes), ContentType: &contentType, StrictJSON: true, DTOPolicyID: dtoPolicyID, Fields: fields,
+			},
+			Idempotency: protocol.ManagementIdempotencyRequired,
+			RateLimit:   protocol.ManagementRateLimitPolicy{MaximumRequests: uint64(writeRequestsPerMinute), WindowSeconds: 60},
+			Audit:       protocol.ManagementAuditPolicy{SuccessEvent: successEvent, RejectionEvent: "control.management.rejected"},
+		},
+		AllowedQuery: stringSet(),
+	}
+}
+
+func managementField(pointer string, kind protocol.ManagementContentKind, minimum, maximum uint64) protocol.ManagementFieldPolicy {
+	return protocol.ManagementFieldPolicy{JSONPointer: pointer, Kind: kind, MinimumBytes: minimum, MaximumBytes: maximum}
+}
+
+func managementEnumField(pointer string, values ...string) protocol.ManagementFieldPolicy {
+	return protocol.ManagementFieldPolicy{JSONPointer: pointer, Kind: protocol.ManagementContentEnum, MinimumBytes: 1, MaximumBytes: 191, AllowedValues: values}
+}
+
+func managementURLField(pointer string, schemes ...string) protocol.ManagementFieldPolicy {
+	return protocol.ManagementFieldPolicy{JSONPointer: pointer, Kind: protocol.ManagementContentURL, MinimumBytes: 1, MaximumBytes: 512, AllowedSchemes: schemes}
+}
+
+func splitManagementPermission(permission string) (string, string) {
+	separator := strings.LastIndexByte(permission, '.')
+	if separator <= 0 || separator == len(permission)-1 {
+		return "", ""
+	}
+	return permission[:separator], permission[separator+1:]
+}
+
+func managementPermission(policy ManagementEndpointPolicy) string {
+	return policy.ExactPermission.Resource + "." + policy.ExactPermission.Action
 }
 
 type ManagementRateLimitRequest = handlers.ManagementRateLimitRequest
@@ -104,18 +184,19 @@ type managementHandler struct {
 	}
 	rateLimiter    ManagementRateLimiter
 	securityEvents SecurityEventRecorder
-	allowedOrigins map[string]struct{}
 	development    bool
 	clock          Clock
 	snapshots      interface {
 		Request(context.Context, string, protocol.CreateRuntimeSnapshotRequest, time.Time) (protocol.SnapshotCommandAccepted, error)
 	}
 	policiesByPath map[string]ManagementEndpointPolicy
+	policies       []ManagementEndpointPolicy
 }
 
 func NewManagementHandler(
 	config Config,
 	authenticator identitysdk.PrincipalAuthenticator,
+	authorization identitysdk.Authorization,
 	queries interface {
 		handlers.ListRuntimeManagementCapabilities
 		handlers.ListWorkspaceManagementCapabilities
@@ -125,10 +206,14 @@ func NewManagementHandler(
 	rateLimiter ManagementRateLimiter,
 	securityEvents SecurityEventRecorder,
 ) (http.Handler, error) {
-	if authenticator == nil || queries == nil || rateLimiter == nil || securityEvents == nil {
+	if authenticator == nil || authorization == nil || queries == nil || rateLimiter == nil || securityEvents == nil {
 		return nil, errors.New("control management dependencies are required")
 	}
 	origins, err := parseAllowedOrigins(config.AllowedOrigins, config.Development)
+	if err != nil {
+		return nil, err
+	}
+	policies, err := buildManagementEndpointPolicies(sortedStringSet(origins))
 	if err != nil {
 		return nil, err
 	}
@@ -138,10 +223,14 @@ func NewManagementHandler(
 	}
 	handler := &managementHandler{
 		mux: http.NewServeMux(), queries: queries, rateLimiter: rateLimiter, securityEvents: securityEvents,
-		allowedOrigins: origins, development: config.Development, clock: clock, snapshots: config.Snapshots,
-		policiesByPath: map[string]ManagementEndpointPolicy{},
+		development: config.Development, clock: clock, snapshots: config.Snapshots,
+		policiesByPath: map[string]ManagementEndpointPolicy{}, policies: policies,
 	}
-	handler.authentication, err = identityhttp.New(authenticator, identityhttp.WithErrorWriter(handler.identityError))
+	handler.authentication, err = identityhttp.New(
+		authenticator,
+		identityhttp.WithAuthorization(authorization),
+		identityhttp.WithErrorWriter(handler.identityError),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -151,29 +240,53 @@ func NewManagementHandler(
 	return handler, nil
 }
 
+func buildManagementEndpointPolicies(origins []string) ([]ManagementEndpointPolicy, error) {
+	policies := make([]ManagementEndpointPolicy, len(managementPolicyTemplates))
+	securityPolicies := make([]protocol.ManagementEndpointSecurityPolicy, len(managementPolicyTemplates))
+	for index, template := range managementPolicyTemplates {
+		policy := template
+		policy.CORS.AllowedOrigins = append([]string(nil), origins...)
+		policy.AllowedQuery = cloneStringSet(template.AllowedQuery)
+		for query := range policy.AllowedQuery {
+			if query == "" || strings.Trim(query, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+				return nil, errors.New("control management query policy is invalid")
+			}
+		}
+		policies[index] = policy
+		securityPolicies[index] = policy.ManagementEndpointSecurityPolicy
+	}
+	if err := (protocol.ManagementSecurityAPISchema{Policies: securityPolicies}).Validate(); err != nil {
+		return nil, errors.New("control management endpoint policy is invalid")
+	}
+	return policies, nil
+}
+
 func (handler *managementHandler) register() error {
-	for _, policy := range managementPolicies {
-		if (policy.Method != http.MethodGet && policy.Method != http.MethodPost) || !strings.HasPrefix(policy.Path, ManagementBasePath+"/") || policy.Permission == "" ||
-			policy.RateLimit <= 0 || policy.RateWindow <= 0 || policy.CredentialMode != "bearer_only" || policy.CSRFMode != "not_applicable_bearer_only" {
-			return errors.New("control management endpoint policy is invalid")
+	if len(handler.policies) != 5 {
+		return errors.New("control management endpoint policy registry is incomplete")
+	}
+	for _, policy := range handler.policies {
+		if !strings.HasPrefix(policy.PathPattern, ManagementBasePath+"/") || policy.Audience != managementAudience {
+			return errors.New("control management endpoint ownership is invalid")
 		}
-		if policy.Method == http.MethodGet && policy.BodyLimit != 0 || policy.Method == http.MethodPost && policy.BodyLimit <= 0 {
-			return errors.New("control management endpoint body policy is invalid")
-		}
-		if _, exists := handler.policiesByPath[policy.Path]; exists {
+		if _, exists := handler.policiesByPath[policy.PathPattern]; exists {
 			return errors.New("control management endpoint policy is duplicated")
 		}
-		handler.policiesByPath[policy.Path] = policy
+		handler.policiesByPath[policy.PathPattern] = policy
 	}
-	handler.registerEndpoint(managementPolicies[0], http.HandlerFunc(handler.listRuntimes))
-	handler.registerEndpoint(managementPolicies[1], http.HandlerFunc(handler.listWorkspaces))
-	handler.registerEndpoint(managementPolicies[2], http.HandlerFunc(handler.createGitConnection))
-	handler.registerEndpoint(managementPolicies[3], http.HandlerFunc(handler.createRepositoryBinding))
-	handler.registerEndpoint(managementPolicies[4], http.HandlerFunc(handler.createRuntimeSnapshot))
+	handler.registerEndpoint(handler.policies[0], http.HandlerFunc(handler.listRuntimes))
+	handler.registerEndpoint(handler.policies[1], http.HandlerFunc(handler.listWorkspaces))
+	handler.registerEndpoint(handler.policies[2], http.HandlerFunc(handler.createGitConnection))
+	handler.registerEndpoint(handler.policies[3], http.HandlerFunc(handler.createRepositoryBinding))
+	handler.registerEndpoint(handler.policies[4], http.HandlerFunc(handler.createRuntimeSnapshot))
 	handler.mux.HandleFunc("/", func(response http.ResponseWriter, request *http.Request) {
-		handler.reject(response, request, ManagementEndpointPolicy{ID: "control.unknown"}, http.StatusNotFound, "not_found", "route_not_found")
+		handler.reject(response, request, unknownManagementPolicy(), http.StatusNotFound, "not_found", "route_not_found")
 	})
 	return nil
+}
+
+func unknownManagementPolicy() ManagementEndpointPolicy {
+	return ManagementEndpointPolicy{ManagementEndpointSecurityPolicy: protocol.ManagementEndpointSecurityPolicy{ID: "control.unknown"}}
 }
 
 type createRuntimeSnapshotRequest struct {
@@ -191,7 +304,7 @@ type createRuntimeSnapshotResponse struct {
 
 func (handler *managementHandler) createRuntimeSnapshot(response http.ResponseWriter, request *http.Request) {
 	principal, ok := identitysdk.PrincipalFromContext(request.Context())
-	policy := managementPolicies[4]
+	policy := handler.policies[4]
 	if !ok {
 		handler.reject(response, request, policy, http.StatusUnauthorized, "unauthorized", "principal_missing")
 		return
@@ -200,7 +313,7 @@ func (handler *managementHandler) createRuntimeSnapshot(response http.ResponseWr
 		return
 	}
 	var input createRuntimeSnapshotRequest
-	if decodeManagementJSON(response, request, policy.BodyLimit, &input) != nil ||
+	if decodeManagementJSON(response, request, int64(policy.Body.MaximumBytes), &input) != nil ||
 		strings.TrimSpace(request.Header.Get("Idempotency-Key")) != input.CommandID || handler.snapshots == nil {
 		handler.reject(response, request, policy, http.StatusBadRequest, "invalid_request", "request_body_invalid")
 		return
@@ -229,10 +342,16 @@ func (handler *managementHandler) createRuntimeSnapshot(response http.ResponseWr
 
 func (handler *managementHandler) registerEndpoint(policy ManagementEndpointPolicy, endpoint http.Handler) {
 	endpoint = handler.requireTenantWidePermission(policy, endpoint)
+	if policy.Assurance.ReauthorizationRequired {
+		endpoint = handler.authentication.RequireReauthorization(identitysdk.AccessRequest{
+			ObjectKey: policy.ExactPermission.Resource,
+			Action:    policy.ExactPermission.Action,
+		}, nil, endpoint)
+	}
 	endpoint = handler.authentication.RequirePasswordChanged(endpoint)
 	endpoint = handler.authentication.Authenticate(endpoint)
 	endpoint = handler.enforceRequestShape(policy, endpoint)
-	handler.mux.Handle(policy.Method+" "+policy.Path, endpoint)
+	handler.mux.Handle(string(policy.Method)+" "+policy.PathPattern, endpoint)
 }
 
 func (handler *managementHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
@@ -255,15 +374,15 @@ func (handler *managementHandler) ServeHTTP(response http.ResponseWriter, reques
 func (handler *managementHandler) listRuntimes(response http.ResponseWriter, request *http.Request) {
 	principal, ok := identitysdk.PrincipalFromContext(request.Context())
 	if !ok {
-		handler.reject(response, request, managementPolicies[0], http.StatusUnauthorized, "unauthorized", "principal_missing")
+		handler.reject(response, request, handler.policies[0], http.StatusUnauthorized, "unauthorized", "principal_missing")
 		return
 	}
 	query, err := parseRuntimeQuery(request.URL.Query(), principal.TenantID)
 	if err != nil {
-		handler.reject(response, request, managementPolicies[0], http.StatusBadRequest, "invalid_request", "query_invalid")
+		handler.reject(response, request, handler.policies[0], http.StatusBadRequest, "invalid_request", "query_invalid")
 		return
 	}
-	if !handler.allowRate(response, request, managementPolicies[0], principal) {
+	if !handler.allowRate(response, request, handler.policies[0], principal) {
 		return
 	}
 	page, err := handlers.ListRuntimeManagement(request.Context(), handler.queries, query)
@@ -281,15 +400,15 @@ func (handler *managementHandler) listRuntimes(response http.ResponseWriter, req
 func (handler *managementHandler) listWorkspaces(response http.ResponseWriter, request *http.Request) {
 	principal, ok := identitysdk.PrincipalFromContext(request.Context())
 	if !ok {
-		handler.reject(response, request, managementPolicies[1], http.StatusUnauthorized, "unauthorized", "principal_missing")
+		handler.reject(response, request, handler.policies[1], http.StatusUnauthorized, "unauthorized", "principal_missing")
 		return
 	}
 	query, err := parseWorkspaceQuery(request.URL.Query(), principal.TenantID)
 	if err != nil {
-		handler.reject(response, request, managementPolicies[1], http.StatusBadRequest, "invalid_request", "query_invalid")
+		handler.reject(response, request, handler.policies[1], http.StatusBadRequest, "invalid_request", "query_invalid")
 		return
 	}
-	if !handler.allowRate(response, request, managementPolicies[1], principal) {
+	if !handler.allowRate(response, request, handler.policies[1], principal) {
 		return
 	}
 	page, err := handlers.ListWorkspaceManagement(request.Context(), handler.queries, query)
@@ -325,15 +444,15 @@ type gitConnectionResponse struct {
 func (handler *managementHandler) createGitConnection(response http.ResponseWriter, request *http.Request) {
 	principal, ok := identitysdk.PrincipalFromContext(request.Context())
 	if !ok {
-		handler.reject(response, request, managementPolicies[2], http.StatusUnauthorized, "unauthorized", "principal_missing")
+		handler.reject(response, request, handler.policies[2], http.StatusUnauthorized, "unauthorized", "principal_missing")
 		return
 	}
-	if !handler.allowRate(response, request, managementPolicies[2], principal) {
+	if !handler.allowRate(response, request, handler.policies[2], principal) {
 		return
 	}
 	var input createGitConnectionRequest
-	if decodeManagementJSON(response, request, managementPolicies[2].BodyLimit, &input) != nil {
-		handler.reject(response, request, managementPolicies[2], http.StatusBadRequest, "invalid_request", "request_body_invalid")
+	if decodeManagementJSON(response, request, int64(handler.policies[2].Body.MaximumBytes), &input) != nil {
+		handler.reject(response, request, handler.policies[2], http.StatusBadRequest, "invalid_request", "request_body_invalid")
 		return
 	}
 	eventID, ok := randomManagementEventID()
@@ -350,7 +469,7 @@ func (handler *managementHandler) createGitConnection(response http.ResponseWrit
 		IdempotencyKey: strings.TrimSpace(request.Header.Get("Idempotency-Key")), EventID: eventID, OccurredAt: handler.clock.Now().UTC(),
 	})
 	if err != nil {
-		handler.writeRepositoryMutationError(response, request, managementPolicies[2], err)
+		handler.writeRepositoryMutationError(response, request, handler.policies[2], err)
 		return
 	}
 	if replayed {
@@ -388,15 +507,15 @@ type repositoryBindingResponse struct {
 func (handler *managementHandler) createRepositoryBinding(response http.ResponseWriter, request *http.Request) {
 	principal, ok := identitysdk.PrincipalFromContext(request.Context())
 	if !ok {
-		handler.reject(response, request, managementPolicies[3], http.StatusUnauthorized, "unauthorized", "principal_missing")
+		handler.reject(response, request, handler.policies[3], http.StatusUnauthorized, "unauthorized", "principal_missing")
 		return
 	}
-	if !handler.allowRate(response, request, managementPolicies[3], principal) {
+	if !handler.allowRate(response, request, handler.policies[3], principal) {
 		return
 	}
 	var input createRepositoryBindingRequest
-	if decodeManagementJSON(response, request, managementPolicies[3].BodyLimit, &input) != nil {
-		handler.reject(response, request, managementPolicies[3], http.StatusBadRequest, "invalid_request", "request_body_invalid")
+	if decodeManagementJSON(response, request, int64(handler.policies[3].Body.MaximumBytes), &input) != nil {
+		handler.reject(response, request, handler.policies[3], http.StatusBadRequest, "invalid_request", "request_body_invalid")
 		return
 	}
 	eventID, ok := randomManagementEventID()
@@ -413,7 +532,7 @@ func (handler *managementHandler) createRepositoryBinding(response http.Response
 		IdempotencyKey: strings.TrimSpace(request.Header.Get("Idempotency-Key")), EventID: eventID, OccurredAt: handler.clock.Now().UTC(),
 	})
 	if err != nil {
-		handler.writeRepositoryMutationError(response, request, managementPolicies[3], err)
+		handler.writeRepositoryMutationError(response, request, handler.policies[3], err)
 		return
 	}
 	if replayed {
@@ -455,11 +574,12 @@ func randomManagementEventID() (string, bool) {
 
 func (handler *managementHandler) enforceRequestShape(policy ManagementEndpointPolicy, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.Method != policy.Method || len(request.TransferEncoding) != 0 || len(request.Header.Values("Content-Encoding")) != 0 {
+		method := string(policy.Method)
+		if request.Method != method || len(request.TransferEncoding) != 0 || len(request.Header.Values("Content-Encoding")) != 0 {
 			handler.reject(response, request, policy, http.StatusBadRequest, "invalid_request", "request_shape_invalid")
 			return
 		}
-		if policy.Method == http.MethodGet {
+		if policy.Method == protocol.ManagementMethodGet {
 			if request.ContentLength > 0 || len(request.Header.Values("Content-Type")) != 0 || len(request.Header.Values("Idempotency-Key")) != 0 {
 				handler.reject(response, request, policy, http.StatusBadRequest, "invalid_request", "request_shape_invalid")
 				return
@@ -467,8 +587,8 @@ func (handler *managementHandler) enforceRequestShape(policy ManagementEndpointP
 		} else {
 			contentTypes := request.Header.Values("Content-Type")
 			idempotencyKeys := request.Header.Values("Idempotency-Key")
-			if request.ContentLength <= 0 || request.ContentLength > policy.BodyLimit || len(contentTypes) != 1 ||
-				strings.ToLower(strings.TrimSpace(contentTypes[0])) != "application/json" || len(idempotencyKeys) != 1 ||
+			if request.ContentLength <= 0 || request.ContentLength > int64(policy.Body.MaximumBytes) || len(contentTypes) != 1 || policy.Body.ContentType == nil ||
+				strings.ToLower(strings.TrimSpace(contentTypes[0])) != *policy.Body.ContentType || len(idempotencyKeys) != 1 ||
 				!handlers.ValidScopeIdentifier(strings.TrimSpace(idempotencyKeys[0])) || len(request.URL.Query()) != 0 {
 				handler.reject(response, request, policy, http.StatusBadRequest, "invalid_request", "request_shape_invalid")
 				return
@@ -570,9 +690,10 @@ func rejectManagementDuplicateJSONNames(value []byte) error {
 
 func (handler *managementHandler) requireTenantWidePermission(policy ManagementEndpointPolicy, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		permission := managementPermission(policy)
 		principal, ok := identitysdk.PrincipalFromContext(request.Context())
-		if !ok || principal.AccessBundle == nil || principal.AccessBundle.Validate(handler.clock.Now().UTC()) != nil || !principal.HasPermission(policy.Permission) ||
-			!hasTenantWideDataScope(*principal.AccessBundle, policy.Permission) {
+		if !ok || principal.AccessBundle == nil || principal.AccessBundle.Validate(handler.clock.Now().UTC()) != nil || !principal.HasPermission(permission) ||
+			!hasTenantWideDataScope(*principal.AccessBundle, permission) {
 			handler.reject(response, request, policy, http.StatusForbidden, "forbidden", "tenant_wide_scope_required")
 			return
 		}
@@ -608,7 +729,8 @@ func hasTenantWideDataScope(bundle identitysdk.AccessBundle, permission string) 
 
 func (handler *managementHandler) allowRate(response http.ResponseWriter, request *http.Request, policy ManagementEndpointPolicy, principal identitysdk.Principal) bool {
 	decision, err := handler.rateLimiter.AllowManagementRequest(request.Context(), ManagementRateLimitRequest{
-		TenantID: principal.TenantID, UserID: principal.UserID, PolicyID: policy.ID, Limit: policy.RateLimit, Window: policy.RateWindow, Now: handler.clock.Now().UTC(),
+		TenantID: principal.TenantID, UserID: principal.UserID, PolicyID: policy.ID,
+		Limit: int64(policy.RateLimit.MaximumRequests), Window: time.Duration(policy.RateLimit.WindowSeconds) * time.Second, Now: handler.clock.Now().UTC(),
 	})
 	if err != nil {
 		handler.reject(response, request, policy, http.StatusServiceUnavailable, "rate_limit_unavailable", "rate_limit_unavailable")
@@ -681,7 +803,7 @@ func (handler *managementHandler) allowOrigin(response http.ResponseWriter, requ
 		handler.reject(response, request, policy, http.StatusForbidden, "forbidden", "origin_invalid")
 		return "", false
 	}
-	if _, allowed := handler.allowedOrigins[origin]; !allowed {
+	if !managementOriginAllowed(policy, origin) {
 		handler.reject(response, request, policy, http.StatusForbidden, "forbidden", "origin_forbidden")
 		return "", false
 	}
@@ -692,8 +814,11 @@ func (handler *managementHandler) allowOrigin(response http.ResponseWriter, requ
 
 func (handler *managementHandler) preflight(response http.ResponseWriter, request *http.Request) {
 	policy, known := handler.policiesByPath[request.URL.Path]
+	if !known {
+		policy = unknownManagementPolicy()
+	}
 	if !known || len(request.Header.Values("Origin")) != 1 || len(request.Header.Values("Access-Control-Request-Method")) != 1 ||
-		strings.ToUpper(strings.TrimSpace(request.Header.Get("Access-Control-Request-Method"))) != policy.Method {
+		strings.ToUpper(strings.TrimSpace(request.Header.Get("Access-Control-Request-Method"))) != string(policy.Method) {
 		handler.reject(response, request, policy, http.StatusForbidden, "forbidden", "preflight_invalid")
 		return
 	}
@@ -701,13 +826,13 @@ func (handler *managementHandler) preflight(response http.ResponseWriter, reques
 	if !ok {
 		return
 	}
-	headers, ok := preflightHeaders(request.Header.Values("Access-Control-Request-Headers"), policy.Method)
+	headers, ok := preflightHeaders(request.Header.Values("Access-Control-Request-Headers"), string(policy.Method))
 	if !ok {
 		handler.reject(response, request, policy, http.StatusForbidden, "forbidden", "preflight_headers_invalid")
 		return
 	}
 	response.Header().Set("Access-Control-Allow-Origin", origin)
-	response.Header().Set("Access-Control-Allow-Methods", policy.Method)
+	response.Header().Set("Access-Control-Allow-Methods", string(policy.Method))
 	if len(headers) != 0 {
 		response.Header().Set("Access-Control-Allow-Headers", strings.Join(headers, ", "))
 	}
@@ -868,6 +993,24 @@ func parseAllowedOrigins(values []string, development bool) (map[string]struct{}
 	return result, nil
 }
 
+func sortedStringSet(source map[string]struct{}) []string {
+	result := make([]string, 0, len(source))
+	for value := range source {
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func managementOriginAllowed(policy ManagementEndpointPolicy, origin string) bool {
+	for _, allowed := range policy.CORS.AllowedOrigins {
+		if origin == allowed {
+			return true
+		}
+	}
+	return false
+}
+
 func canonicalOrigin(raw string, development bool) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.User != nil || parsed.Host == "" || parsed.Path != "" || parsed.RawPath != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
@@ -912,6 +1055,14 @@ func uniqueBearer(request *http.Request) bool {
 func stringSet(values ...string) map[string]struct{} {
 	result := make(map[string]struct{}, len(values))
 	for _, value := range values {
+		result[value] = struct{}{}
+	}
+	return result
+}
+
+func cloneStringSet(source map[string]struct{}) map[string]struct{} {
+	result := make(map[string]struct{}, len(source))
+	for value := range source {
 		result[value] = struct{}{}
 	}
 	return result

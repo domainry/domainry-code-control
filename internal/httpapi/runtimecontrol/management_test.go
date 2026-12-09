@@ -3,6 +3,7 @@ package runtimecontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,52 @@ import (
 )
 
 var managementTestNow = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+func TestManagementPoliciesUsePublishedSecurityContract(t *testing.T) {
+	policies, err := buildManagementEndpointPolicies([]string{"https://console.example.com"})
+	if err != nil || len(policies) != 5 {
+		t.Fatalf("policies=%d error=%v", len(policies), err)
+	}
+	securityPolicies := make([]protocol.ManagementEndpointSecurityPolicy, len(policies))
+	for index, policy := range policies {
+		securityPolicies[index] = policy.ManagementEndpointSecurityPolicy
+		if policy.ContractVersion != protocol.ManagementEndpointSecurityContractVersion || policy.Audience != managementAudience ||
+			len(policy.CORS.AllowedOrigins) != 1 || policy.CORS.AllowedOrigins[0] != "https://console.example.com" {
+			t.Fatalf("policy[%d]=%+v", index, policy)
+		}
+	}
+	if err := (protocol.ManagementSecurityAPISchema{Policies: securityPolicies}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, policy := range policies[2:] {
+		if !policy.Assurance.ReauthorizationRequired || policy.Idempotency != protocol.ManagementIdempotencyRequired {
+			t.Fatalf("mutation policy is incomplete: %+v", policy)
+		}
+	}
+}
+
+func TestManagementMutationRequiresOnlineReauthorization(t *testing.T) {
+	authenticator := &authenticatorStub{principal: managementPrincipalFor(PermissionRepositoryConnectionManage)}
+	authorization := &authorizationStub{}
+	queries := &managementQueriesStub{}
+	handler, err := NewManagementHandler(Config{
+		AllowedOrigins: []string{"https://console.example.com"}, Clock: fixedClock{},
+	}, authenticator, authorization, queries, &rateLimiterStub{decision: ManagementRateLimitDecision{Allowed: true}}, &securityRecorderStub{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/git-connections", strings.NewReader(
+		`{"connection_id":"connection-a","provider":"public","upstream_origin":"https://github.com","credential_secret_id":"","credential_grant_id":"","active":true}`,
+	))
+	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "connection-create-a")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || authorization.calls != 1 || queries.connectionCalls != 0 {
+		t.Fatalf("status=%d authorization=%d mutations=%d", response.Code, authorization.calls, queries.connectionCalls)
+	}
+}
 
 func TestManagementRuntimeListDerivesTenantAndOmitsInternalEndpoint(t *testing.T) {
 	application := newManagementTestApplication(t, identitysdk.DataScopeAll)
@@ -163,7 +210,7 @@ func TestManagementSnapshotUsesPrincipalTenantAndExactIdempotencyKey(t *testing.
 	snapshots := &snapshotApplicationStub{}
 	handler, err := NewManagementHandler(Config{
 		AllowedOrigins: []string{"https://console.example.com"}, Clock: fixedClock{}, Snapshots: snapshots,
-	}, authenticator, queries, &rateLimiterStub{decision: ManagementRateLimitDecision{Allowed: true}}, &securityRecorderStub{})
+	}, authenticator, &authorizationStub{allowed: true}, queries, &rateLimiterStub{decision: ManagementRateLimitDecision{Allowed: true}}, &securityRecorderStub{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +268,7 @@ func newManagementTestApplication(t *testing.T, scope identitysdk.DataScope) man
 	security := &securityRecorderStub{}
 	handler, err := NewManagementHandler(Config{
 		AllowedOrigins: []string{"https://console.example.com"}, Clock: fixedClock{},
-	}, authenticator, queries, rateLimiter, security)
+	}, authenticator, &authorizationStub{allowed: true}, queries, rateLimiter, security)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +283,7 @@ func newManagementMutationTestApplication(t *testing.T, permission string) manag
 	security := &securityRecorderStub{}
 	handler, err := NewManagementHandler(Config{
 		AllowedOrigins: []string{"https://console.example.com"}, Clock: fixedClock{},
-	}, authenticator, queries, rateLimiter, security)
+	}, authenticator, &authorizationStub{allowed: true}, queries, rateLimiter, security)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,6 +337,23 @@ func performManagementRequest(handler http.Handler, target string) *httptest.Res
 type authenticatorStub struct {
 	principal identitysdk.Principal
 	calls     int
+}
+
+type authorizationStub struct {
+	allowed bool
+	calls   int
+}
+
+func (stub *authorizationStub) ResolveAccess(context.Context, identitysdk.AccessBundleRequest) (identitysdk.AccessBundle, error) {
+	return identitysdk.AccessBundle{}, errors.New("not implemented")
+}
+
+func (stub *authorizationStub) Reauthorize(_ context.Context, request identitysdk.DecisionRequest) (identitysdk.AccessDecision, error) {
+	stub.calls++
+	return identitysdk.AccessDecision{
+		UserID: request.Identity.Principal.UserID, ObjectKey: request.Access.ObjectKey, Action: request.Access.Action,
+		Allowed: stub.allowed, AuthorizationRevision: request.Identity.Principal.AuthorizationRevision,
+	}, nil
 }
 
 func (stub *authenticatorStub) Authenticate(context.Context, string) (identitysdk.Principal, error) {
