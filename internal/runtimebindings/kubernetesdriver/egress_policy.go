@@ -43,7 +43,7 @@ func (driver *Driver) reconcileEgressPolicy(ctx context.Context) error {
 	if err != nil {
 		return normalizeKubernetesError(err)
 	}
-	document, err := buildEgressPolicyDocument(pods.Items, driver.config.EgressDestinations, driver.now())
+	document, err := buildEgressPolicyDocument(pods.Items, driver.config, driver.now())
 	if err != nil {
 		return err
 	}
@@ -79,8 +79,8 @@ func (driver *Driver) reconcileEgressPolicy(ctx context.Context) error {
 	return driver.restartEgressGateway(ctx)
 }
 
-func buildEgressPolicyDocument(pods []corev1.Pod, destinations []string, current time.Time) (egressPolicyDocument, error) {
-	if current.IsZero() || len(pods) > maxEgressRuntimePolicies || len(destinations) == 0 {
+func buildEgressPolicyDocument(pods []corev1.Pod, config Config, current time.Time) (egressPolicyDocument, error) {
+	if config.Validate() != nil || current.IsZero() || len(pods) > maxEgressRuntimePolicies {
 		return egressPolicyDocument{}, errors.New("Kubernetes Runtime egress policy input is invalid")
 	}
 	now := current.UTC().Truncate(5 * time.Minute)
@@ -93,7 +93,7 @@ func buildEgressPolicyDocument(pods []corev1.Pod, destinations []string, current
 			continue
 		}
 		runtimeID := pod.Labels[labelRuntimeScope]
-		if validateObservedPodSafety(pod) != nil || !lowerHexValue(runtimeID) || len(runtimeID) != 64 {
+		if validateObservedPodSafety(pod, config) != nil || !lowerHexValue(runtimeID) || len(runtimeID) != 64 {
 			return egressPolicyDocument{}, errors.New("Kubernetes Runtime egress source does not match the managed security boundary")
 		}
 		if _, duplicate := runtimeIDs[runtimeID]; duplicate {
@@ -117,8 +117,8 @@ func buildEgressPolicyDocument(pods []corev1.Pod, destinations []string, current
 			return egressPolicyDocument{}, errors.New("Kubernetes Runtime Pod has no bounded network identity")
 		}
 		sort.Strings(addresses)
-		targets := make([]egressDestination, 0, len(destinations))
-		for _, host := range destinations {
+		targets := make([]egressDestination, 0, len(config.EgressDestinations))
+		for _, host := range config.EgressDestinations {
 			targets = append(targets, egressDestination{Host: host, Port: 443})
 		}
 		document.Runtimes = append(document.Runtimes, egressRuntimePolicy{

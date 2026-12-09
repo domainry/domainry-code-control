@@ -117,10 +117,17 @@ func buildRuntimePod(config Config, spec domain.RuntimeSpec, names resourceNames
 			HostPID:                       false,
 			RestartPolicy:                 corev1.RestartPolicyAlways,
 			RuntimeClassName:              &runtimeClass,
+			NodeSelector:                  map[string]string{config.RuntimeNodeSelectorKey: config.RuntimeNodeSelectorValue},
 			ServiceAccountName:            config.ServiceAccountName,
 			ShareProcessNamespace:         &falseValue,
 			TerminationGracePeriodSeconds: &gracePeriod,
-			OS:                            &corev1.PodOS{Name: corev1.Linux},
+			Tolerations: []corev1.Toleration{{
+				Key:      config.RuntimeTolerationKey,
+				Operator: corev1.TolerationOpEqual,
+				Value:    config.RuntimeTolerationValue,
+				Effect:   corev1.TaintEffectNoSchedule,
+			}},
+			OS: &corev1.PodOS{Name: corev1.Linux},
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot:        &trueValue,
 				RunAsUser:           &userID,

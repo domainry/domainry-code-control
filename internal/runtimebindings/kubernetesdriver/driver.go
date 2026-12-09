@@ -3,6 +3,7 @@ package kubernetesdriver
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -276,7 +277,7 @@ func (driver *Driver) observation(identity domain.Identity, pod *corev1.Pod) (do
 		!strings.HasSuffix(pod.Spec.Containers[0].Image, "@"+pod.Annotations[annotationImage]) {
 		return domain.Observation{}, domain.ErrObservationDrift
 	}
-	if err := validateObservedPodSafety(pod); err != nil {
+	if err := validateObservedPodSafety(pod, driver.config); err != nil {
 		return domain.Observation{}, err
 	}
 	state := observedPodState(pod, driver.now().UTC())
@@ -303,10 +304,14 @@ func (driver *Driver) observation(identity domain.Identity, pod *corev1.Pod) (do
 	return observation, nil
 }
 
-func validateObservedPodSafety(pod *corev1.Pod) error {
+func validateObservedPodSafety(pod *corev1.Pod, config Config) error {
 	if pod.Spec.HostNetwork || pod.Spec.HostPID || pod.Spec.HostIPC || len(pod.Spec.HostAliases) != 0 ||
 		pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken ||
-		pod.Spec.ShareProcessNamespace == nil || *pod.Spec.ShareProcessNamespace || len(pod.Spec.Containers) != 1 || len(pod.Spec.InitContainers) != 1 || len(pod.Spec.Volumes) != 3 {
+		pod.Spec.ShareProcessNamespace == nil || *pod.Spec.ShareProcessNamespace || len(pod.Spec.Containers) != 1 || len(pod.Spec.InitContainers) != 1 || len(pod.Spec.Volumes) != 3 ||
+		pod.Spec.EnableServiceLinks == nil || *pod.Spec.EnableServiceLinks || pod.Spec.ServiceAccountName != config.ServiceAccountName ||
+		pod.Spec.RuntimeClassName == nil || *pod.Spec.RuntimeClassName != config.RuntimeClassName ||
+		!reflect.DeepEqual(pod.Spec.NodeSelector, map[string]string{config.RuntimeNodeSelectorKey: config.RuntimeNodeSelectorValue}) ||
+		!reflect.DeepEqual(pod.Spec.Tolerations, []corev1.Toleration{{Key: config.RuntimeTolerationKey, Operator: corev1.TolerationOpEqual, Value: config.RuntimeTolerationValue, Effect: corev1.TaintEffectNoSchedule}}) {
 		return domain.ErrObservationDrift
 	}
 	ownerScope := pod.Labels[labelOwnerScope]

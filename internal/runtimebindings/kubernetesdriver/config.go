@@ -36,20 +36,24 @@ func (selector PeerSelector) Validate() error {
 }
 
 type Config struct {
-	Namespace               string
-	ServiceAccountName      string
-	StorageClassName        string
-	RuntimeClassName        string
-	PodSecurityVersion      string
-	SecurityProfileRevision string
-	NetworkPolicyRevision   string
-	EphemeralStorageBytes   int64
-	ControlPeer             PeerSelector
-	RuntimeGatewayPeer      PeerSelector
-	EgressGatewayPeer       PeerSelector
-	DNSPeer                 PeerSelector
-	EgressPolicyConfigMap   string
-	EgressDestinations      []string
+	Namespace                string
+	ServiceAccountName       string
+	StorageClassName         string
+	RuntimeClassName         string
+	RuntimeNodeSelectorKey   string
+	RuntimeNodeSelectorValue string
+	RuntimeTolerationKey     string
+	RuntimeTolerationValue   string
+	PodSecurityVersion       string
+	SecurityProfileRevision  string
+	NetworkPolicyRevision    string
+	EphemeralStorageBytes    int64
+	ControlPeer              PeerSelector
+	RuntimeGatewayPeer       PeerSelector
+	EgressGatewayPeer        PeerSelector
+	DNSPeer                  PeerSelector
+	EgressPolicyConfigMap    string
+	EgressDestinations       []string
 }
 
 func (config Config) Validate() error {
@@ -57,6 +61,12 @@ func (config Config) Validate() error {
 		len(validation.IsDNS1123Subdomain(config.ServiceAccountName)) != 0 ||
 		len(validation.IsDNS1123Subdomain(config.StorageClassName)) != 0 ||
 		len(validation.IsDNS1123Subdomain(config.RuntimeClassName)) != 0 ||
+		len(validation.IsQualifiedName(config.RuntimeNodeSelectorKey)) != 0 ||
+		config.RuntimeNodeSelectorValue == "" ||
+		len(validation.IsValidLabelValue(config.RuntimeNodeSelectorValue)) != 0 ||
+		len(validation.IsQualifiedName(config.RuntimeTolerationKey)) != 0 ||
+		config.RuntimeTolerationValue == "" ||
+		len(validation.IsValidLabelValue(config.RuntimeTolerationValue)) != 0 ||
 		!validPodSecurityVersion(config.PodSecurityVersion) ||
 		!validRevision(config.SecurityProfileRevision) ||
 		!validRevision(config.NetworkPolicyRevision) ||
@@ -77,16 +87,20 @@ func ConfigFromEnvironment(securityProfileRevision, networkPolicyRevision string
 		return map[string]string{"kubernetes.io/metadata.name": strings.TrimSpace(os.Getenv(name))}
 	}
 	config := Config{
-		Namespace:               strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_NAMESPACE")),
-		ServiceAccountName:      strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_SERVICE_ACCOUNT")),
-		StorageClassName:        strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_STORAGE_CLASS")),
-		RuntimeClassName:        strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_CLASS")),
-		PodSecurityVersion:      strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_POD_SECURITY_VERSION")),
-		SecurityProfileRevision: securityProfileRevision,
-		NetworkPolicyRevision:   networkPolicyRevision,
-		EphemeralStorageBytes:   ephemeralStorageBytes,
-		EgressPolicyConfigMap:   strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_EGRESS_POLICY_CONFIG_MAP")),
-		EgressDestinations:      splitNonempty(os.Getenv("PRAXIS_CONTROL_KUBERNETES_EGRESS_DESTINATIONS")),
+		Namespace:                strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_NAMESPACE")),
+		ServiceAccountName:       strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_SERVICE_ACCOUNT")),
+		StorageClassName:         strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_STORAGE_CLASS")),
+		RuntimeClassName:         strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_CLASS")),
+		RuntimeNodeSelectorKey:   strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_NODE_SELECTOR_KEY")),
+		RuntimeNodeSelectorValue: strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_NODE_SELECTOR_VALUE")),
+		RuntimeTolerationKey:     strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_TOLERATION_KEY")),
+		RuntimeTolerationValue:   strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_RUNTIME_TOLERATION_VALUE")),
+		PodSecurityVersion:       strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_POD_SECURITY_VERSION")),
+		SecurityProfileRevision:  securityProfileRevision,
+		NetworkPolicyRevision:    networkPolicyRevision,
+		EphemeralStorageBytes:    ephemeralStorageBytes,
+		EgressPolicyConfigMap:    strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_KUBERNETES_EGRESS_POLICY_CONFIG_MAP")),
+		EgressDestinations:       splitNonempty(os.Getenv("PRAXIS_CONTROL_KUBERNETES_EGRESS_DESTINATIONS")),
 		ControlPeer: PeerSelector{
 			NamespaceLabels: namespaceSelector("PRAXIS_CONTROL_KUBERNETES_CONTROL_NAMESPACE"),
 			PodLabels:       map[string]string{"app": "praxis-control"},

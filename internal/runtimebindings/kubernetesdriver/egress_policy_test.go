@@ -13,7 +13,7 @@ func TestBuildEgressPolicyBindsOnlyReadyManagedRuntimeNetworkIdentity(t *testing
 	pod := readyRuntimePod(t, "runtime-a", "10.42.0.7")
 	now := time.Date(2026, 12, 9, 13, 2, 10, 0, time.UTC)
 
-	document, err := buildEgressPolicyDocument([]corev1.Pod{pod}, []string{"api.openai.com"}, now)
+	document, err := buildEgressPolicyDocument([]corev1.Pod{pod}, testConfig(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestBuildEgressPolicyBindsOnlyReadyManagedRuntimeNetworkIdentity(t *testing
 func TestBuildEgressPolicyRejectsSharedPodAddress(t *testing.T) {
 	first := readyRuntimePod(t, "runtime-a", "10.42.0.7")
 	second := readyRuntimePod(t, "runtime-b", "10.42.0.7")
-	if _, err := buildEgressPolicyDocument([]corev1.Pod{first, second}, []string{"api.openai.com"}, time.Now().UTC()); err == nil {
+	if _, err := buildEgressPolicyDocument([]corev1.Pod{first, second}, testConfig(), time.Now().UTC()); err == nil {
 		t.Fatal("shared Runtime Pod address was accepted")
 	}
 }
@@ -41,7 +41,7 @@ func TestBuildEgressPolicyRejectsRuntimeSecurityDrift(t *testing.T) {
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
 		Name: "cloud-credential", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "cloud"}},
 	})
-	if _, err := buildEgressPolicyDocument([]corev1.Pod{pod}, []string{"api.openai.com"}, time.Now().UTC()); err == nil {
+	if _, err := buildEgressPolicyDocument([]corev1.Pod{pod}, testConfig(), time.Now().UTC()); err == nil {
 		t.Fatal("Runtime Pod credential drift was accepted")
 	}
 }

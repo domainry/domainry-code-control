@@ -23,6 +23,11 @@ func TestRuntimePodUsesRestrictedCredentialFreeShape(t *testing.T) {
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken || pod.Spec.HostNetwork || pod.Spec.HostPID || pod.Spec.HostIPC {
 		t.Fatal("Runtime Pod exposes host or Kubernetes identity")
 	}
+	if pod.Spec.NodeSelector[config.RuntimeNodeSelectorKey] != config.RuntimeNodeSelectorValue || len(pod.Spec.NodeSelector) != 1 ||
+		len(pod.Spec.Tolerations) != 1 || pod.Spec.Tolerations[0].Key != config.RuntimeTolerationKey ||
+		pod.Spec.Tolerations[0].Value != config.RuntimeTolerationValue || pod.Spec.Tolerations[0].Effect != corev1.TaintEffectNoSchedule {
+		t.Fatal("Runtime Pod is not pinned to the dedicated tainted node pool")
+	}
 	if len(pod.Spec.Containers) != 1 || len(pod.Spec.InitContainers) != 1 || pod.Spec.Containers[0].Image != spec.Image.Reference+"@"+spec.Image.Digest {
 		t.Fatal("Runtime Pod image or container shape is not immutable")
 	}
@@ -96,9 +101,50 @@ func TestOwnerVolumeIsStableAcrossRuntimeReplacement(t *testing.T) {
 	}
 }
 
+func TestObservedRuntimeRejectsDedicatedNodePoolDrift(t *testing.T) {
+	config := testConfig()
+	spec := testSpec("runtime-a")
+	names, err := namesFor(spec.Identity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod, err := buildRuntimePod(config, spec, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateObservedPodSafety(pod, config); err != nil {
+		t.Fatalf("valid Runtime Pod was rejected: %v", err)
+	}
+
+	pod.Spec.NodeSelector[config.RuntimeNodeSelectorKey] = "shared"
+	if err := validateObservedPodSafety(pod, config); err == nil {
+		t.Fatal("Runtime Pod escaped the dedicated node selector")
+	}
+	pod.Spec.NodeSelector[config.RuntimeNodeSelectorKey] = config.RuntimeNodeSelectorValue
+	pod.Spec.Tolerations[0].Value = "shared"
+	if err := validateObservedPodSafety(pod, config); err == nil {
+		t.Fatal("Runtime Pod escaped the dedicated node taint")
+	}
+}
+
+func TestDedicatedNodePoolConfigurationIsRequired(t *testing.T) {
+	config := testConfig()
+	config.RuntimeNodeSelectorValue = ""
+	if config.Validate() == nil {
+		t.Fatal("empty Runtime node selector was accepted")
+	}
+	config = testConfig()
+	config.RuntimeTolerationValue = ""
+	if config.Validate() == nil {
+		t.Fatal("empty Runtime node toleration was accepted")
+	}
+}
+
 func testConfig() Config {
 	return Config{
 		Namespace: "praxis-runtimes", ServiceAccountName: "praxis-runtime", StorageClassName: "encrypted-rwo", RuntimeClassName: "praxis-runtime",
+		RuntimeNodeSelectorKey: "praxis.io/runtime-isolation", RuntimeNodeSelectorValue: "dedicated",
+		RuntimeTolerationKey: "praxis.io/runtime-isolation", RuntimeTolerationValue: "dedicated",
 		PodSecurityVersion: "v1.37", SecurityProfileRevision: "restricted-v1", NetworkPolicyRevision: "egress-v1", EphemeralStorageBytes: 2 << 30,
 		ControlPeer:           PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "praxis-system"}, PodLabels: map[string]string{"app.kubernetes.io/name": "praxis-control"}},
 		RuntimeGatewayPeer:    PeerSelector{NamespaceLabels: map[string]string{"kubernetes.io/metadata.name": "praxis-runtimes"}, PodLabels: map[string]string{"app": "praxis-runtime-gateway"}},
