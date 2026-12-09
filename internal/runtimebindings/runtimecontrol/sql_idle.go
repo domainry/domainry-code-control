@@ -99,7 +99,7 @@ func (repository *SQLRepository) RequestRemoteRuntimeIdleStop(
 	if _, err := transaction.ExecContext(ctx, statement, arguments...); err != nil {
 		return err
 	}
-	if err := enqueueRuntimeCommand(ctx, transaction, repository.renderer, spec, domain.CommandStop, 3, now.UTC().UnixMilli()); err != nil {
+	if err := enqueueRuntimeCommand(ctx, transaction, repository.renderer, spec, domain.CommandStop, "idle_timeout", true, 3, now.UTC().UnixMilli()); err != nil {
 		return err
 	}
 	return transaction.Commit(ctx)
@@ -149,5 +149,5 @@ func wakeRuntime(
 	if _, err := executor.ExecContext(ctx, statement, arguments...); err != nil {
 		return err
 	}
-	return enqueueRuntimeCommand(ctx, executor, renderer, spec, domain.CommandStart, 2, now.UTC().UnixMilli())
+	return enqueueRuntimeCommand(ctx, executor, renderer, spec, domain.CommandStart, "", false, 2, now.UTC().UnixMilli())
 }

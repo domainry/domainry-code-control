@@ -12,6 +12,7 @@ import (
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 var managementTestNow = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -156,6 +157,54 @@ func TestManagementRejectsSelfDeclaredTenantAndDuplicateJSONBeforeMutation(t *te
 	}
 }
 
+func TestManagementSnapshotUsesPrincipalTenantAndExactIdempotencyKey(t *testing.T) {
+	authenticator := &authenticatorStub{principal: managementPrincipalFor(PermissionRuntimeSnapshotManage)}
+	queries := &managementQueriesStub{}
+	snapshots := &snapshotApplicationStub{}
+	handler, err := NewManagementHandler(Config{
+		AllowedOrigins: []string{"https://console.example.com"}, Clock: fixedClock{}, Snapshots: snapshots,
+	}, authenticator, queries, &rateLimiterStub{decision: ManagementRateLimitDecision{Allowed: true}}, &securityRecorderStub{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/runtime-snapshots", strings.NewReader(
+		`{"command_id":"command-a","runtime_id":"runtime-a","snapshot_id":"snapshot-a"}`,
+	))
+	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "command-b")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || snapshots.calls != 0 {
+		t.Fatalf("mismatched idempotency status=%d calls=%d", response.Code, snapshots.calls)
+	}
+
+	request = httptest.NewRequest(http.MethodPost, ManagementBasePath+"/runtime-snapshots", strings.NewReader(
+		`{"tenant_id":"tenant-b","command_id":"command-a","runtime_id":"runtime-a","snapshot_id":"snapshot-a"}`,
+	))
+	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "command-a")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || snapshots.calls != 0 {
+		t.Fatalf("self-reported tenant status=%d calls=%d", response.Code, snapshots.calls)
+	}
+
+	request = httptest.NewRequest(http.MethodPost, ManagementBasePath+"/runtime-snapshots", strings.NewReader(
+		`{"command_id":"command-a","runtime_id":"runtime-a","snapshot_id":"snapshot-a"}`,
+	))
+	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "command-a")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || snapshots.calls != 1 || snapshots.tenantID != "tenant-a" {
+		t.Fatalf("valid snapshot status=%d calls=%d tenant=%q body=%s", response.Code, snapshots.calls, snapshots.tenantID, response.Body.String())
+	}
+}
+
 type managementTestApplication struct {
 	handler       http.Handler
 	authenticator *authenticatorStub
@@ -255,6 +304,24 @@ type managementQueriesStub struct {
 	connection         domain.GitProviderConnection
 	connectionMutation handlers.RepositoryMutation
 	connectionCalls    int
+}
+
+type snapshotApplicationStub struct {
+	calls    int
+	tenantID string
+}
+
+func (stub *snapshotApplicationStub) Request(
+	_ context.Context,
+	tenantID string,
+	request protocol.CreateRuntimeSnapshotRequest,
+	_ time.Time,
+) (protocol.SnapshotCommandAccepted, error) {
+	stub.calls++
+	stub.tenantID = tenantID
+	return protocol.SnapshotCommandAccepted{
+		CommandID: request.CommandID, RuntimeID: request.RuntimeID, SnapshotID: request.SnapshotID, ObservedStatus: protocol.SnapshotCreating,
+	}, nil
 }
 
 func (stub *managementQueriesStub) CreateGitProviderConnection(

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v8"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 type NodeHeartbeatCapabilities interface {
@@ -21,6 +21,7 @@ type NodeHeartbeatCapabilities interface {
 
 type NodeCommandCapabilities interface {
 	NodeHeartbeatCapabilities
+	NodeSnapshotCapabilities
 	ReconcileNodeCommands(context.Context, domain.NodeID, []domain.RuntimeCommandObservation, time.Time) error
 	ListNodeCommands(context.Context, domain.NodeID, uint16) ([]domain.QueuedRuntimeCommand, error)
 	MarkNodeCommandsDelivered(context.Context, domain.NodeID, []string, time.Time) error
@@ -81,7 +82,7 @@ func ProcessNodeHeartbeat(
 	now time.Time,
 ) (protocol.NodeHeartbeatResponse, error) {
 	if ctx == nil || capabilities == nil || authority == nil || connections == nil || relayCommands == nil || commandSigner == nil || now.IsZero() || !validProtocolNodeStatus(request.Status) ||
-		len(request.ObservedSnapshots) != 0 || !validNodeCapabilities(request.Capabilities) || len(request.ActiveLeases) > 4096 ||
+		!validNodeCapabilities(request.Capabilities) || len(request.ActiveLeases) > 4096 || len(request.ObservedSnapshots) > 4096 ||
 		len(request.ObservedRuntimes) > 4096 {
 		return protocol.NodeHeartbeatResponse{}, domain.ErrInvalid
 	}
@@ -168,6 +169,10 @@ func ProcessNodeHeartbeat(
 			State: state, Endpoint: endpoint, ObservedAt: now.UTC(),
 		})
 	}
+	snapshotObservations, err := validateSnapshotObservations(request, now)
+	if err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
 	if err := connections.ValidateNodeConnections(domain.NodeID(request.NodeID), publishedConnections, now); err != nil {
 		return protocol.NodeHeartbeatResponse{}, domain.ErrObservationDrift
 	}
@@ -180,7 +185,7 @@ func ProcessNodeHeartbeat(
 		Status: string(request.Status), CapabilitiesJSON: capabilitiesJSON, LaunchReceipts: launchReceipts,
 		RuntimeObservations: runtimeObservations, ObservedAt: now.UTC(),
 	}
-	durableCommands, delivered, err := prepareDurableNodeCommands(ctx, capabilities, authority, request, now)
+	durableCommands, runtimeDelivered, snapshotDelivered, err := prepareDurableNodeCommands(ctx, capabilities, authority, request, snapshotObservations, now)
 	if err != nil {
 		return protocol.NodeHeartbeatResponse{}, err
 	}
@@ -196,7 +201,10 @@ func ProcessNodeHeartbeat(
 	if err := commandSigner.SignNodeResponse(request.NodeID, &response, now); err != nil {
 		return protocol.NodeHeartbeatResponse{}, err
 	}
-	if err := capabilities.MarkNodeCommandsDelivered(ctx, domain.NodeID(request.NodeID), delivered, now); err != nil {
+	if err := capabilities.MarkNodeCommandsDelivered(ctx, domain.NodeID(request.NodeID), runtimeDelivered, now); err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	if err := capabilities.MarkNodeSnapshotCommandsDelivered(ctx, domain.NodeID(request.NodeID), snapshotDelivered, now); err != nil {
 		return protocol.NodeHeartbeatResponse{}, err
 	}
 	if err := capabilities.CommitNodeHeartbeat(ctx, commit); err != nil {
@@ -221,6 +229,45 @@ func observedRuntimeState(status protocol.RuntimeStatus) (domain.RuntimeState, e
 	default:
 		return "", domain.ErrInvalid
 	}
+}
+
+func validateSnapshotObservations(
+	request protocol.NodeHeartbeatRequest,
+	now time.Time,
+) ([]domain.SnapshotObservation, error) {
+	values := make([]domain.SnapshotObservation, 0, len(request.ObservedSnapshots))
+	for _, snapshot := range request.ObservedSnapshots {
+		if snapshot.SourceNodeID != request.NodeID || snapshot.FencingToken == 0 || snapshot.Checkpoint.CreatedAt <= 0 ||
+			time.UnixMilli(int64(snapshot.Checkpoint.CreatedAt)).UTC().After(now.UTC()) || snapshot.CreatedAt <= 0 ||
+			time.UnixMilli(int64(snapshot.CreatedAt)).UTC().After(now.UTC()) {
+			return nil, domain.ErrObservationDrift
+		}
+		value := domain.SnapshotObservation{
+			SnapshotID: string(snapshot.SnapshotID), RuntimeID: domain.RuntimeID(snapshot.RuntimeID), OwnerKey: domain.OwnerKey(snapshot.RuntimeOwnerKey),
+			NodeID: domain.NodeID(snapshot.SourceNodeID), FencingRevision: snapshot.FencingToken, CheckpointID: snapshot.Checkpoint.CheckpointID,
+			CheckpointAt: time.UnixMilli(int64(snapshot.Checkpoint.CreatedAt)).UTC(), ObservedAt: now.UTC(),
+		}
+		switch snapshot.Status {
+		case protocol.SnapshotReady:
+			if snapshot.ArtifactUploadID == nil || snapshot.ContentDigest == nil || snapshot.SizeBytes == nil {
+				return nil, domain.ErrObservationDrift
+			}
+			value.State = domain.SnapshotReady
+			value.ArtifactUploadID, value.ContentDigest, value.SizeBytes = *snapshot.ArtifactUploadID, *snapshot.ContentDigest, *snapshot.SizeBytes
+		case protocol.SnapshotFailed:
+			if snapshot.ArtifactUploadID != nil || snapshot.ContentDigest != nil || snapshot.SizeBytes != nil {
+				return nil, domain.ErrObservationDrift
+			}
+			value.State = domain.SnapshotFailed
+		default:
+			return nil, domain.ErrObservationDrift
+		}
+		if value.Validate() != nil {
+			return nil, domain.ErrObservationDrift
+		}
+		values = append(values, value)
+	}
+	return values, nil
 }
 
 func validateRuntimeLaunchReceipt(
@@ -257,8 +304,9 @@ func prepareDurableNodeCommands(
 	capabilities NodeCommandCapabilities,
 	authority RuntimePrincipalAuthority,
 	request protocol.NodeHeartbeatRequest,
+	snapshotObservations []domain.SnapshotObservation,
 	now time.Time,
-) ([]protocol.NodeCommand, []string, error) {
+) ([]protocol.NodeCommand, []string, []string, error) {
 	observations := make([]domain.RuntimeCommandObservation, 0, len(request.ObservedRuntimes))
 	for _, observation := range request.ObservedRuntimes {
 		observations = append(observations, domain.RuntimeCommandObservation{
@@ -268,23 +316,72 @@ func prepareDurableNodeCommands(
 	}
 	nodeID := domain.NodeID(request.NodeID)
 	if err := capabilities.ReconcileNodeCommands(ctx, nodeID, observations, now); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	if err := capabilities.ReconcileNodeSnapshots(ctx, nodeID, snapshotObservations, now); err != nil {
+		return nil, nil, nil, err
 	}
 	queued, err := capabilities.ListNodeCommands(ctx, nodeID, 32)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	commands := make([]protocol.NodeCommand, 0, len(queued))
-	delivered := make([]string, 0, len(queued))
+	commands := make([]protocol.NodeCommand, 0, 32)
+	runtimeDelivered := make([]string, 0, len(queued))
 	for _, command := range queued {
 		value, err := buildDurableNodeCommand(ctx, authority, command, now)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		commands = append(commands, value)
-		delivered = append(delivered, command.CommandID)
+		runtimeDelivered = append(runtimeDelivered, command.CommandID)
 	}
-	return commands, delivered, nil
+	snapshotQueued, err := capabilities.ListNodeSnapshotCommands(ctx, nodeID, uint16(32-len(commands)))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	snapshotDelivered := make([]string, 0, len(snapshotQueued))
+	for _, snapshot := range snapshotQueued {
+		capability, err := capabilities.IssueSnapshotUpload(ctx, snapshot, now)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		value, err := buildSnapshotNodeCommand(snapshot, capability, now)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		commands = append(commands, value)
+		snapshotDelivered = append(snapshotDelivered, snapshot.Snapshot.NodeCommandID)
+	}
+	return commands, runtimeDelivered, snapshotDelivered, nil
+}
+
+func buildSnapshotNodeCommand(
+	dispatch SnapshotDispatch,
+	capability domain.ArtifactUploadCapability,
+	now time.Time,
+) (protocol.NodeCommand, error) {
+	if dispatch.Validate() != nil || capability.Validate() != nil || capability.SnapshotID != dispatch.Snapshot.NodeSnapshotID ||
+		capability.RuntimeID != dispatch.Snapshot.RuntimeID || capability.NodeID != dispatch.Snapshot.NodeID || !capability.ExpiresAt.After(now.UTC()) {
+		return protocol.NodeCommand{}, domain.ErrInvalid
+	}
+	lease := protocol.RuntimeLease{
+		LeaseID: protocol.LeaseID("lease_" + dispatch.Snapshot.NodeCommandID), RuntimeOwnerKey: protocol.RuntimeOwnerKey(dispatch.Snapshot.OwnerKey),
+		RuntimeID: protocol.RuntimeID(dispatch.Snapshot.RuntimeID), NodeID: protocol.NodeID(dispatch.Snapshot.NodeID),
+		FencingToken: dispatch.Snapshot.FencingRevision, IssuedAt: protocol.UnixMillis(now.UTC().UnixMilli()),
+		ExpiresAt: protocol.UnixMillis(now.UTC().Add(2 * time.Minute).UnixMilli()),
+	}
+	command := protocol.CreateSnapshotCommand{
+		CommandID: protocol.CommandID(dispatch.Snapshot.NodeCommandID), SnapshotID: protocol.SnapshotID(dispatch.Snapshot.NodeSnapshotID), Lease: lease,
+		Checkpoint: protocol.SafeCheckpoint{
+			CheckpointID: dispatch.Snapshot.CheckpointID, CreatedAt: protocol.UnixMillis(dispatch.Snapshot.CheckpointCreated.UnixMilli()),
+		},
+		Upload: protocol.ArtifactUploadCapability{
+			UploadID: capability.UploadID, BearerToken: capability.Token, Purpose: protocol.ArtifactUploadRuntimeSnapshot,
+			RuntimeID: protocol.RuntimeID(capability.RuntimeID), SnapshotID: protocol.SnapshotID(capability.SnapshotID), NodeID: protocol.NodeID(capability.NodeID),
+			MaxBytes: capability.MaxBytes, ExpiresAt: protocol.UnixMillis(capability.ExpiresAt.UnixMilli()),
+		},
+	}
+	return protocol.NewSnapshotNodeCommand(protocol.NewCreateSnapshotCommand(command)), nil
 }
 
 func buildDurableNodeCommand(
@@ -333,7 +430,7 @@ func buildDurableNodeCommand(
 		})
 	case domain.CommandStop:
 		lifecycle = protocol.NewStopRuntimeCommand(protocol.StopRuntimeCommand{
-			CommandID: commandID, Lease: lease, Reason: "idle_timeout", Sleep: true,
+			CommandID: commandID, Lease: lease, Reason: command.Reason, Sleep: command.Sleep,
 		})
 	case domain.CommandDelete:
 		lifecycle = protocol.NewDeleteRuntimeCommand(protocol.DeleteRuntimeCommand{CommandID: commandID, Lease: lease})

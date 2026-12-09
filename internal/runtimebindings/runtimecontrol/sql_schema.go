@@ -28,6 +28,8 @@ const (
 	repositoryBindingTable   = "praxis_repository_bindings"
 	repositoryCommandTable   = "praxis_repository_management_commands"
 	repositoryAuditTable     = "praxis_repository_audit_events"
+	snapshotTable            = "praxis_runtime_snapshots"
+	artifactUploadTable      = "praxis_artifact_uploads"
 	migrationOwner           = "runtime_control"
 	migrationVersion         = 1
 )
@@ -135,11 +137,34 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 			schema.Column("operation", schema.TextKey(64)).NotNull(), schema.Column("resource_id", schema.TextKey(191)).NotNull(),
 			schema.Column("resource_revision", schema.TextKey(71)).NotNull(), schema.Column("occurred_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("event_id"),
+		schema.NewTable(repository.renderer, snapshotTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("snapshot_id", schema.TextKey(191)).NotNull(),
+			schema.Column("node_snapshot_id", schema.TextKey(191)).NotNull(),
+			schema.Column("request_command_id", schema.TextKey(191)).NotNull(), schema.Column("node_command_id", schema.TextKey(191)).NotNull(),
+			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
+			schema.Column("node_id", schema.TextKey(191)).NotNull(), schema.Column("fencing_revision", schema.BigInt()).NotNull(),
+			schema.Column("checkpoint_id", schema.TextKey(191)).NotNull(), schema.Column("checkpoint_created_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("state", schema.TextKey(32)).NotNull(), schema.Column("artifact_upload_id", schema.TextKey(191)).NotNull(),
+			schema.Column("content_digest", schema.TextKey(71)).NotNull(), schema.Column("size_bytes", schema.BigInt()).NotNull(),
+			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("command_delivered_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "snapshot_id").Unique("tenant_id", "request_command_id").Unique("node_snapshot_id").Unique("node_command_id"),
+		schema.NewTable(repository.renderer, artifactUploadTable).IfNotExists().Columns(
+			schema.Column("upload_id", schema.TextKey(191)).NotNull(), schema.Column("token_digest", schema.TextKey(64)).NotNull(),
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("node_snapshot_id", schema.TextKey(191)).NotNull(),
+			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("node_id", schema.TextKey(191)).NotNull(),
+			schema.Column("purpose", schema.TextKey(32)).NotNull(), schema.Column("status", schema.TextKey(32)).NotNull(),
+			schema.Column("max_bytes", schema.BigInt()).NotNull(), schema.Column("expires_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("object_path", schema.TextKey(512)).NotNull(), schema.Column("content_digest", schema.TextKey(71)).NotNull(),
+			schema.Column("size_bytes", schema.BigInt()).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("completed_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("upload_id").Unique("token_digest"),
 		schema.NewTable(repository.renderer, commandTable).IfNotExists().Columns(
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("command_id", schema.TextKey(191)).NotNull(),
 			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
 			schema.Column("node_id", schema.TextKey(191)).NotNull(),
 			schema.Column("command_type", schema.TextKey(32)).NotNull(),
+			schema.Column("command_reason", schema.TextKey(64)).NotNull(), schema.Column("sleep", schema.Boolean()).NotNull(),
 			schema.Column("command_order", schema.BigInt()).NotNull(),
 			schema.Column("fencing_revision", schema.BigInt()).NotNull(), schema.Column("status", schema.TextKey(32)).NotNull(),
 			schema.Column("error_code", schema.TextKey(64)).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
@@ -204,6 +229,8 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 		schema.NewIndex(repository.renderer, "idx_praxis_kubernetes_receipt_time", kubernetesReceiptTable).Columns("tenant_id", "observed_at_ms", "runtime_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_control_security_time", managementSecurityTable).Columns("occurred_at_ms", "event_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_repository_audit_time", repositoryAuditTable).Columns("tenant_id", "occurred_at_ms", "event_id"),
+		schema.NewIndex(repository.renderer, "idx_praxis_snapshot_node_delivery", snapshotTable).Columns("node_id", "state", "command_delivered_at_ms", "created_at_ms"),
+		schema.NewIndex(repository.renderer, "idx_praxis_artifact_upload_expiry", artifactUploadTable).Columns("status", "expires_at_ms", "upload_id"),
 	}
 	for _, index := range indexes {
 		statement, _, err := repository.profile.ApplyCreateIndex(index).Build()

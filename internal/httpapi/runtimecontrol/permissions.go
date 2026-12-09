@@ -45,6 +45,10 @@ func PermissionDefinitions() []identitysdk.PermissionDefinition {
 			PermissionRepositoryBindingManage, "Manage repository bindings", "Bind tenant repositories to approved Git connections and access modes",
 			"管理仓库绑定", "将租户仓库绑定到已批准的 Git 连接和访问模式", "リポジトリバインドを管理", "テナントのリポジトリを承認済み Git 接続とアクセスモードにバインドします",
 		),
+		permissionDefinition(
+			PermissionRuntimeSnapshotManage, "Create runtime snapshots", "Create a controlled snapshot for one runtime without exposing storage credentials",
+			"创建运行时快照", "为单个运行时创建传输快照且不暴露存储凭据", "ランタイムスナップショットを作成", "ストレージ認証情報を公開せずに単一ランタイムの転送スナップショットを作成します",
+		),
 	}
 }
 

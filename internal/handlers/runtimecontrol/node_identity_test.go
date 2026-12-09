@@ -3,7 +3,7 @@ package runtimecontrol
 import (
 	"testing"
 
-	protocol "github.com/domainry/praxis-protocol/go/v8"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 func TestControlRejectsNodeWithoutSignedRuntimeAdmission(t *testing.T) {

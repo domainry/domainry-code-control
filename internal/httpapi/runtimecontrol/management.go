@@ -21,6 +21,7 @@ import (
 	identityhttp "github.com/domainry/domainry-identity-sdk/httpmiddleware"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 const (
@@ -28,6 +29,7 @@ const (
 	PermissionControlResourceRead        = "code.control_resources.read"
 	PermissionRepositoryConnectionManage = "code.repository_connections.manage"
 	PermissionRepositoryBindingManage    = "code.repository_bindings.manage"
+	PermissionRuntimeSnapshotManage      = "code.runtime_snapshots.manage"
 	readRequestsPerMinute                = int64(120)
 	writeRequestsPerMinute               = int64(30)
 	maximumManagementBodyBytes           = int64(16 << 10)
@@ -67,6 +69,11 @@ var managementPolicies = []ManagementEndpointPolicy{
 		AllowedQuery: stringSet(), RateLimit: writeRequestsPerMinute, RateWindow: time.Minute, CredentialMode: "bearer_only",
 		CSRFMode: "not_applicable_bearer_only", BodyLimit: maximumManagementBodyBytes,
 	},
+	{
+		ID: "control.runtime_snapshot.create", Method: http.MethodPost, Path: ManagementBasePath + "/runtime-snapshots", Permission: PermissionRuntimeSnapshotManage,
+		AllowedQuery: stringSet(), RateLimit: writeRequestsPerMinute, RateWindow: time.Minute, CredentialMode: "bearer_only",
+		CSRFMode: "not_applicable_bearer_only", BodyLimit: maximumManagementBodyBytes,
+	},
 }
 
 type ManagementRateLimitRequest = handlers.ManagementRateLimitRequest
@@ -81,6 +88,9 @@ type Config struct {
 	AllowedOrigins []string
 	Development    bool
 	Clock          Clock
+	Snapshots      interface {
+		Request(context.Context, string, protocol.CreateRuntimeSnapshotRequest, time.Time) (protocol.SnapshotCommandAccepted, error)
+	}
 }
 
 type managementHandler struct {
@@ -97,6 +107,9 @@ type managementHandler struct {
 	allowedOrigins map[string]struct{}
 	development    bool
 	clock          Clock
+	snapshots      interface {
+		Request(context.Context, string, protocol.CreateRuntimeSnapshotRequest, time.Time) (protocol.SnapshotCommandAccepted, error)
+	}
 	policiesByPath map[string]ManagementEndpointPolicy
 }
 
@@ -125,7 +138,8 @@ func NewManagementHandler(
 	}
 	handler := &managementHandler{
 		mux: http.NewServeMux(), queries: queries, rateLimiter: rateLimiter, securityEvents: securityEvents,
-		allowedOrigins: origins, development: config.Development, clock: clock, policiesByPath: map[string]ManagementEndpointPolicy{},
+		allowedOrigins: origins, development: config.Development, clock: clock, snapshots: config.Snapshots,
+		policiesByPath: map[string]ManagementEndpointPolicy{},
 	}
 	handler.authentication, err = identityhttp.New(authenticator, identityhttp.WithErrorWriter(handler.identityError))
 	if err != nil {
@@ -155,10 +169,62 @@ func (handler *managementHandler) register() error {
 	handler.registerEndpoint(managementPolicies[1], http.HandlerFunc(handler.listWorkspaces))
 	handler.registerEndpoint(managementPolicies[2], http.HandlerFunc(handler.createGitConnection))
 	handler.registerEndpoint(managementPolicies[3], http.HandlerFunc(handler.createRepositoryBinding))
+	handler.registerEndpoint(managementPolicies[4], http.HandlerFunc(handler.createRuntimeSnapshot))
 	handler.mux.HandleFunc("/", func(response http.ResponseWriter, request *http.Request) {
 		handler.reject(response, request, ManagementEndpointPolicy{ID: "control.unknown"}, http.StatusNotFound, "not_found", "route_not_found")
 	})
 	return nil
+}
+
+type createRuntimeSnapshotRequest struct {
+	CommandID  string `json:"command_id"`
+	RuntimeID  string `json:"runtime_id"`
+	SnapshotID string `json:"snapshot_id"`
+}
+
+type createRuntimeSnapshotResponse struct {
+	CommandID      protocol.CommandID      `json:"command_id"`
+	RuntimeID      protocol.RuntimeID      `json:"runtime_id"`
+	SnapshotID     protocol.SnapshotID     `json:"snapshot_id"`
+	ObservedStatus protocol.SnapshotStatus `json:"observed_status"`
+}
+
+func (handler *managementHandler) createRuntimeSnapshot(response http.ResponseWriter, request *http.Request) {
+	principal, ok := identitysdk.PrincipalFromContext(request.Context())
+	policy := managementPolicies[4]
+	if !ok {
+		handler.reject(response, request, policy, http.StatusUnauthorized, "unauthorized", "principal_missing")
+		return
+	}
+	if !handler.allowRate(response, request, policy, principal) {
+		return
+	}
+	var input createRuntimeSnapshotRequest
+	if decodeManagementJSON(response, request, policy.BodyLimit, &input) != nil ||
+		strings.TrimSpace(request.Header.Get("Idempotency-Key")) != input.CommandID || handler.snapshots == nil {
+		handler.reject(response, request, policy, http.StatusBadRequest, "invalid_request", "request_body_invalid")
+		return
+	}
+	accepted, err := handler.snapshots.Request(request.Context(), principal.TenantID, protocol.CreateRuntimeSnapshotRequest{
+		CommandID: protocol.CommandID(input.CommandID), RuntimeID: protocol.RuntimeID(input.RuntimeID), SnapshotID: protocol.SnapshotID(input.SnapshotID),
+	}, handler.clock.Now().UTC())
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrInvalid):
+			handler.reject(response, request, policy, http.StatusBadRequest, "invalid_request", "snapshot_invalid")
+		case errors.Is(err, domain.ErrNotFound):
+			handler.reject(response, request, policy, http.StatusNotFound, "not_found", "runtime_not_found")
+		case errors.Is(err, domain.ErrConflict):
+			handler.reject(response, request, policy, http.StatusConflict, "conflict", "snapshot_conflict")
+		default:
+			writeError(response, http.StatusServiceUnavailable, "control_unavailable")
+		}
+		return
+	}
+	writeJSON(response, http.StatusAccepted, createRuntimeSnapshotResponse{
+		CommandID: accepted.CommandID, RuntimeID: accepted.RuntimeID, SnapshotID: accepted.SnapshotID,
+		ObservedStatus: accepted.ObservedStatus,
+	})
 }
 
 func (handler *managementHandler) registerEndpoint(policy ManagementEndpointPolicy, endpoint http.Handler) {

@@ -43,6 +43,8 @@ type QueuedRuntimeCommand struct {
 	Kind        RuntimeCommandKind
 	Order       uint16
 	Status      RuntimeCommandStatus
+	Reason      string
+	Sleep       bool
 	Owner       Owner
 	Spec        RuntimeSpec
 	CreatedAt   time.Time
@@ -55,6 +57,13 @@ func (value QueuedRuntimeCommand) Validate() error {
 		value.Spec.Validate() != nil || value.Owner.TenantID != value.Spec.TenantID || value.Spec.Driver != DriverRemoteDocker ||
 		value.CreatedAt.IsZero() || value.Status == CommandPending && !value.DeliveredAt.IsZero() ||
 		value.Status == CommandDelivered && value.DeliveredAt.IsZero() {
+		return ErrInvalid
+	}
+	if value.Kind == CommandStop {
+		if !validIdentifier(value.Reason) {
+			return ErrInvalid
+		}
+	} else if value.Reason != "" || value.Sleep {
 		return ErrInvalid
 	}
 	return nil

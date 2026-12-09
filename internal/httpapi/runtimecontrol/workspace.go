@@ -12,7 +12,7 @@ import (
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	identityhttp "github.com/domainry/domainry-identity-sdk/httpmiddleware"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v8"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 const (

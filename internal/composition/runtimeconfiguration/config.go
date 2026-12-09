@@ -11,7 +11,7 @@ import (
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v8"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 const maximumConfigurationBytes = 64 << 10

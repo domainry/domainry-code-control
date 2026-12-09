@@ -41,12 +41,12 @@ func TestBaselineSchemaBuildsForEverySupportedDialect(t *testing.T) {
 				t.Fatal(err)
 			}
 			joined := strings.ToLower(strings.Join(statements, "\n"))
-			for _, required := range []string{ownerTable, runtimeTable, workspaceTable, commandTable, launchReceiptTable, kubernetesReceiptTable, "tenant_id", "owner_key", "fencing_revision", "security_profile_revision", "network_policy_revision", "workload_id", "volume_id", "network_id", "pod_uid", "persistent_volume_claim_uid", "service_uid", "network_policy_uid", "launched_at_ms"} {
+			for _, required := range []string{ownerTable, runtimeTable, workspaceTable, commandTable, launchReceiptTable, kubernetesReceiptTable, snapshotTable, artifactUploadTable, "tenant_id", "owner_key", "node_snapshot_id", "token_digest", "fencing_revision", "security_profile_revision", "network_policy_revision", "workload_id", "volume_id", "network_id", "pod_uid", "persistent_volume_claim_uid", "service_uid", "network_policy_uid", "launched_at_ms"} {
 				if !strings.Contains(joined, required) {
 					t.Fatalf("schema does not contain %q", required)
 				}
 			}
-			for _, forbidden := range []string{"secret_value", "access_token", "prompt", "source_code", "host_path", "docker_socket", "privileged"} {
+			for _, forbidden := range []string{"secret_value", "bearer_token", "access_token", "prompt", "source_code", "host_path", "docker_socket", "privileged"} {
 				if strings.Contains(joined, forbidden) {
 					t.Fatalf("schema contains forbidden column %q", forbidden)
 				}

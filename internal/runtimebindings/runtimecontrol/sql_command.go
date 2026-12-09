@@ -30,10 +30,10 @@ func enqueueRuntimeProvision(ctx context.Context, executor commandExecutor, rend
 			return err
 		}
 		statement, arguments, err := query.NewInsertBuilder(renderer, commandTable).Columns(
-			"tenant_id", "command_id", "runtime_id", "owner_key", "node_id", "command_type", "command_order", "fencing_revision", "status", "error_code",
+			"tenant_id", "command_id", "runtime_id", "owner_key", "node_id", "command_type", "command_reason", "sleep", "command_order", "fencing_revision", "status", "error_code",
 			"created_at_ms", "delivered_at_ms", "completed_at_ms",
 		).Values(
-			spec.TenantID, commandID, string(spec.RuntimeID), string(spec.OwnerKey), string(spec.NodeID), string(kind), int64(order+1), int64(spec.FencingRevision), string(domain.CommandPending), "",
+			spec.TenantID, commandID, string(spec.RuntimeID), string(spec.OwnerKey), string(spec.NodeID), string(kind), "", false, int64(order+1), int64(spec.FencingRevision), string(domain.CommandPending), "",
 			now, int64(0), int64(0),
 		).Build()
 		if err != nil {
@@ -52,11 +52,14 @@ func enqueueRuntimeCommand(
 	renderer query.Renderer,
 	spec domain.RuntimeSpec,
 	kind domain.RuntimeCommandKind,
+	reason string,
+	sleep bool,
 	order uint16,
 	now int64,
 ) error {
 	if ctx == nil || executor == nil || spec.Validate() != nil || spec.Driver != domain.DriverRemoteDocker ||
-		kind.Validate() != nil || order == 0 || now <= 0 {
+		kind.Validate() != nil || order == 0 || now <= 0 || kind == domain.CommandStop && !handlers.ValidScopeIdentifier(reason) ||
+		kind != domain.CommandStop && (reason != "" || sleep) {
 		return domain.ErrInvalid
 	}
 	commandID, err := newCommandID()
@@ -64,10 +67,10 @@ func enqueueRuntimeCommand(
 		return err
 	}
 	statement, arguments, err := query.NewInsertBuilder(renderer, commandTable).Columns(
-		"tenant_id", "command_id", "runtime_id", "owner_key", "node_id", "command_type", "command_order", "fencing_revision", "status", "error_code",
+		"tenant_id", "command_id", "runtime_id", "owner_key", "node_id", "command_type", "command_reason", "sleep", "command_order", "fencing_revision", "status", "error_code",
 		"created_at_ms", "delivered_at_ms", "completed_at_ms",
 	).Values(
-		spec.TenantID, commandID, string(spec.RuntimeID), string(spec.OwnerKey), string(spec.NodeID), string(kind), int64(order), int64(spec.FencingRevision), string(domain.CommandPending), "",
+		spec.TenantID, commandID, string(spec.RuntimeID), string(spec.OwnerKey), string(spec.NodeID), string(kind), reason, sleep, int64(order), int64(spec.FencingRevision), string(domain.CommandPending), "",
 		now, int64(0), int64(0),
 	).Build()
 	if err != nil {
@@ -170,7 +173,8 @@ func (repository *SQLRepository) ListNodeCommands(ctx context.Context, nodeID do
 		return nil, domain.ErrInvalid
 	}
 	projections := []query.Projection{
-		qualified("c", "command_id"), qualified("c", "command_type"), qualified("c", "command_order"), qualified("c", "status"),
+		qualified("c", "command_id"), qualified("c", "command_type"), qualified("c", "command_reason"), qualified("c", "sleep"),
+		qualified("c", "command_order"), qualified("c", "status"),
 		qualified("c", "created_at_ms"), qualified("c", "delivered_at_ms"),
 	}
 	for _, column := range runtimeColumns {
@@ -229,7 +233,7 @@ func scanNodeCommand(row rowScanner) (domain.QueuedRuntimeCommand, error) {
 	var idleTimeoutMillis, observedAtMillis, runtimeCreatedAt, updatedAtMillis int64
 	var endpoint string
 	if err := row.Scan(
-		&command.CommandID, &kind, &order, &status, &createdAt, &deliveredAt,
+		&command.CommandID, &kind, &command.Reason, &command.Sleep, &order, &status, &createdAt, &deliveredAt,
 		&spec.TenantID, &runtimeID, &ownerKey, &driver, &nodeID, &spec.Image.Reference, &spec.Image.Digest, &cpuCount,
 		&spec.Resources.MemoryBytes, &spec.Resources.VolumeBytes, &pidLimit, &idleTimeoutMillis, &spec.Resources.ReadOnlyRootFS,
 		&spec.SecurityProfileRevision, &spec.NetworkPolicyRevision, &fencingRevision, &state, &endpoint, &observedAtMillis,

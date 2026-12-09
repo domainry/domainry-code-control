@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v8"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 func TestLocalDockerDriverRequiresDevelopmentMode(t *testing.T) {

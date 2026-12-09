@@ -19,7 +19,7 @@ import (
 	"time"
 
 	identity "github.com/domainry/praxis-identity/serviceidentity"
-	protocol "github.com/domainry/praxis-protocol/go/v8"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 const (

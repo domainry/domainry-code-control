@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -28,10 +29,12 @@ import (
 	"github.com/domainry/praxis-control/internal/composition/serviceprincipal"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	runtimehandlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
+	"github.com/domainry/praxis-control/internal/httpapi/artifactupload"
 	"github.com/domainry/praxis-control/internal/httpapi/browseridentity"
 	conversationhttp "github.com/domainry/praxis-control/internal/httpapi/conversation"
 	"github.com/domainry/praxis-control/internal/httpapi/frontendmodule"
 	runtimehttp "github.com/domainry/praxis-control/internal/httpapi/runtimecontrol"
+	"github.com/domainry/praxis-control/internal/runtimebindings/artifactstore"
 	"github.com/domainry/praxis-control/internal/runtimebindings/kubernetesdriver"
 	"github.com/domainry/praxis-control/internal/runtimebindings/localdockerdriver"
 	runtimebinding "github.com/domainry/praxis-control/internal/runtimebindings/runtimecontrol"
@@ -114,6 +117,24 @@ func run() error {
 	if err := repository.Prepare(startupContext, migrations); err != nil {
 		return err
 	}
+	artifactDirectory := strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_ARTIFACT_DIR"))
+	if artifactDirectory == "" {
+		if !identityConfig.Development || databaseConfig.Driver != "sqlite" {
+			return errors.New("PRAXIS_CONTROL_ARTIFACT_DIR is required")
+		}
+		artifactDirectory = filepath.Join(filepath.Dir(databaseConfig.SQLitePath), "artifacts")
+	}
+	if !filepath.IsAbs(artifactDirectory) {
+		absolute, err := filepath.Abs(artifactDirectory)
+		if err != nil {
+			return err
+		}
+		artifactDirectory = absolute
+	}
+	artifactObjects, err := artifactstore.Open(artifactDirectory)
+	if err != nil {
+		return err
+	}
 
 	identity, err := identityclient.Open(startupContext, identityConfig)
 	if err != nil {
@@ -189,10 +210,19 @@ func run() error {
 		return err
 	}
 	origins := splitOrigins(os.Getenv("PRAXIS_CONTROL_MANAGEMENT_ALLOWED_ORIGINS"))
+	snapshotApplication, err := runtimehandlers.NewSnapshotApplication(repository, connectionRegistry)
+	if err != nil {
+		return err
+	}
 	management, err := runtimehttp.NewManagementHandler(runtimehttp.Config{
 		AllowedOrigins: origins,
 		Development:    identityConfig.Development,
+		Snapshots:      snapshotApplication,
 	}, identity.Authenticator(), repository, repository, repository)
+	if err != nil {
+		return err
+	}
+	artifactUploads, err := artifactupload.NewRoutes(repository, artifactObjects, nil)
 	if err != nil {
 		return err
 	}
@@ -256,6 +286,7 @@ func run() error {
 	root.Handle("GET /ready", healthHandler(host.Database().PingContext))
 	root.Handle("POST "+runtimehttp.WorkspaceResolutionPath, workspaceResolution)
 	root.Handle("POST "+runtimehttp.RepositoryResolutionPath, repositoryResolution)
+	root.Handle(artifactupload.BasePath+"/", artifactUploads)
 	root.Handle("/", application)
 	server := &http.Server{
 		Addr:              net.JoinHostPort(environment("PRAXIS_CONTROL_BIND_HOST", "0.0.0.0"), servicePort),
