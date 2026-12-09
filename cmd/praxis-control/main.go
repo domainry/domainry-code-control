@@ -25,6 +25,7 @@ import (
 	"github.com/domainry/praxis-control/internal/composition/runtimeconnections"
 	runtimecomposition "github.com/domainry/praxis-control/internal/composition/runtimecontrol"
 	"github.com/domainry/praxis-control/internal/composition/runtimeidentityclient"
+	"github.com/domainry/praxis-control/internal/composition/serviceprincipal"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	runtimehandlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 	"github.com/domainry/praxis-control/internal/httpapi/browseridentity"
@@ -57,6 +58,10 @@ func run() error {
 		return err
 	}
 	runtimeIdentityConfig, err := runtimeidentityclient.ConfigFromEnvironment()
+	if err != nil {
+		return err
+	}
+	servicePrincipalConfig, err := serviceprincipal.ConfigFromEnvironment()
 	if err != nil {
 		return err
 	}
@@ -118,6 +123,10 @@ func run() error {
 		return err
 	}
 	runtimeIdentity, err := runtimeidentityclient.Open(runtimeIdentityConfig)
+	if err != nil {
+		return err
+	}
+	servicePrincipalVerifier, err := serviceprincipal.Open(servicePrincipalConfig)
 	if err != nil {
 		return err
 	}
@@ -191,6 +200,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	workspaceResolution, err := runtimehttp.NewWorkspaceResolutionHandler(servicePrincipalVerifier, repository)
+	if err != nil {
+		return err
+	}
 	coding := http.NewServeMux()
 	coding.Handle(runtimehttp.CodeBasePath+"/config", workspaceAPI)
 	coding.Handle(runtimehttp.CodeBasePath+"/nodes", workspaceAPI)
@@ -222,6 +235,7 @@ func run() error {
 	root := http.NewServeMux()
 	root.Handle("GET /live", healthHandler(nil))
 	root.Handle("GET /ready", healthHandler(host.Database().PingContext))
+	root.Handle("POST "+runtimehttp.WorkspaceResolutionPath, workspaceResolution)
 	root.Handle("/", application)
 	server := &http.Server{
 		Addr:              net.JoinHostPort(environment("PRAXIS_CONTROL_BIND_HOST", "0.0.0.0"), servicePort),
