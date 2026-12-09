@@ -52,7 +52,7 @@ func (repository *SQLRepository) Reserve(ctx context.Context, owner domain.Owner
 	if err != nil {
 		return domain.RuntimeSpec{}, err
 	}
-	existing, _, scanErr := scanRuntime(transaction.QueryRowContext(ctx, statement, arguments...))
+	existing, existingState, scanErr := scanRuntime(transaction.QueryRowContext(ctx, statement, arguments...))
 	if errors.Is(scanErr, sql.ErrNoRows) {
 		proposed.OwnerKey = domain.OwnerKey(ownerKey)
 		if err := insertRuntime(ctx, transaction, repository.renderer, proposed, now); err != nil {
@@ -81,6 +81,11 @@ func (repository *SQLRepository) Reserve(ctx context.Context, owner domain.Owner
 		return domain.RuntimeSpec{}, err
 	}
 	if existingDigest == proposedDigest {
+		if existingState == domain.StateStopped {
+			if err := wakeRuntime(ctx, transaction, repository.renderer, existing, time.UnixMilli(now).UTC()); err != nil {
+				return domain.RuntimeSpec{}, err
+			}
+		}
 		if err := transaction.Commit(ctx); err != nil {
 			return domain.RuntimeSpec{}, err
 		}

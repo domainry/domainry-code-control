@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/domainry/praxis-identity/securefile"
-	protocol "github.com/domainry/praxis-protocol/go/v7"
+	protocol "github.com/domainry/praxis-protocol/go/v8"
 )
 
 const (

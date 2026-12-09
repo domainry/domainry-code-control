@@ -10,7 +10,7 @@ import (
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v7"
+	protocol "github.com/domainry/praxis-protocol/go/v8"
 )
 
 type NodeHeartbeatCapabilities interface {
@@ -98,6 +98,7 @@ func ProcessNodeHeartbeat(
 	}
 	publishedConnections := make([]RuntimeConnection, 0, len(request.ObservedRuntimes))
 	launchReceipts := make([]domain.RuntimeLaunchReceipt, 0, len(request.ObservedRuntimes))
+	runtimeObservations := make([]domain.Observation, 0, len(request.ObservedRuntimes))
 	for _, observation := range request.ObservedRuntimes {
 		lease, found := leases[string(observation.Runtime.RuntimeID)]
 		if !found || !validProtocolRuntimeStatus(observation.Runtime.Status) || lease != observation.Runtime.Lease || observation.Runtime.NodeID != request.NodeID ||
@@ -109,6 +110,8 @@ func ProcessNodeHeartbeat(
 			NodeID: domain.NodeID(request.NodeID), FencingRevision: observation.Runtime.Lease.FencingToken,
 			Audience: domain.RuntimePrincipalAudience,
 		}
+		var owner domain.Owner
+		var spec domain.RuntimeSpec
 		if observation.Runtime.Status == protocol.RuntimeReady {
 			if observation.LaunchReceipt == nil || observation.PrincipalAccess == nil || observation.Access == nil || observation.ControlAccess == nil || observation.ControlEndpoint == nil {
 				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
@@ -123,6 +126,7 @@ func ProcessNodeHeartbeat(
 				!principalAccessMatches(*observation.PrincipalAccess, principal) {
 				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
 			}
+			owner, spec = assignment.Owner, assignment.Spec
 			receipt, err := validateRuntimeLaunchReceipt(*observation.LaunchReceipt, observation, assignment.Spec, now)
 			if err != nil {
 				return protocol.NodeHeartbeatResponse{}, err
@@ -142,12 +146,27 @@ func ProcessNodeHeartbeat(
 			if observation.LaunchReceipt != nil || observation.PrincipalAccess != nil || observation.Access != nil || observation.ControlAccess != nil || observation.ControlEndpoint != nil {
 				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
 			}
-			owner, spec, err := capabilities.ResolveRuntimeAssignment(ctx, input.RuntimeID, input.OwnerKey, input.NodeID, input.FencingRevision)
-			if err != nil || owner.Validate() != nil || spec.Validate() != nil || spec.Driver != domain.DriverRemoteDocker ||
-				observation.Runtime.Spec.Image.Digest != spec.Image.Digest {
+			resolvedOwner, resolvedSpec, err := capabilities.ResolveRuntimeAssignment(ctx, input.RuntimeID, input.OwnerKey, input.NodeID, input.FencingRevision)
+			if err != nil || resolvedOwner.Validate() != nil || resolvedSpec.Validate() != nil || resolvedSpec.Driver != domain.DriverRemoteDocker ||
+				observation.Runtime.Spec.Image.Digest != resolvedSpec.Image.Digest {
 				return protocol.NodeHeartbeatResponse{}, domain.ErrObservationDrift
 			}
+			owner, spec = resolvedOwner, resolvedSpec
 		}
+		state, err := observedRuntimeState(observation.Runtime.Status)
+		if err != nil || owner.Validate() != nil || spec.Validate() != nil {
+			return protocol.NodeHeartbeatResponse{}, domain.ErrObservationDrift
+		}
+		endpoint := ""
+		if observation.ControlEndpoint != nil {
+			endpoint = *observation.ControlEndpoint
+		}
+		runtimeObservations = append(runtimeObservations, domain.Observation{
+			TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, Driver: spec.Driver, NodeID: spec.NodeID,
+			ImageDigest: spec.Image.Digest, SecurityProfileRevision: spec.SecurityProfileRevision,
+			NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
+			State: state, Endpoint: endpoint, ObservedAt: now.UTC(),
+		})
 	}
 	if err := connections.ValidateNodeConnections(domain.NodeID(request.NodeID), publishedConnections, now); err != nil {
 		return protocol.NodeHeartbeatResponse{}, domain.ErrObservationDrift
@@ -158,7 +177,8 @@ func ProcessNodeHeartbeat(
 	}
 	commit := domain.NodeHeartbeatCommit{
 		NodeID: domain.NodeID(request.NodeID), ExpectedSequence: registration.HeartbeatSequence, Sequence: request.Sequence,
-		Status: string(request.Status), CapabilitiesJSON: capabilitiesJSON, LaunchReceipts: launchReceipts, ObservedAt: now.UTC(),
+		Status: string(request.Status), CapabilitiesJSON: capabilitiesJSON, LaunchReceipts: launchReceipts,
+		RuntimeObservations: runtimeObservations, ObservedAt: now.UTC(),
 	}
 	durableCommands, delivered, err := prepareDurableNodeCommands(ctx, capabilities, authority, request, now)
 	if err != nil {
@@ -184,6 +204,23 @@ func ProcessNodeHeartbeat(
 	}
 	connections.ReplaceNodeConnections(domain.NodeID(request.NodeID), publishedConnections)
 	return response, nil
+}
+
+func observedRuntimeState(status protocol.RuntimeStatus) (domain.RuntimeState, error) {
+	switch status {
+	case protocol.RuntimeRequested, protocol.RuntimeCreating, protocol.RuntimeStarting:
+		return domain.StateProvisioning, nil
+	case protocol.RuntimeReady:
+		return domain.StateReady, nil
+	case protocol.RuntimeStopping, protocol.RuntimeDeleting:
+		return domain.StateStopping, nil
+	case protocol.RuntimeStopped:
+		return domain.StateStopped, nil
+	case protocol.RuntimeFailed:
+		return domain.StateFailed, nil
+	default:
+		return "", domain.ErrInvalid
+	}
 }
 
 func validateRuntimeLaunchReceipt(
@@ -296,7 +333,7 @@ func buildDurableNodeCommand(
 		})
 	case domain.CommandStop:
 		lifecycle = protocol.NewStopRuntimeCommand(protocol.StopRuntimeCommand{
-			CommandID: commandID, Lease: lease, Reason: "control_requested", Sleep: false,
+			CommandID: commandID, Lease: lease, Reason: "idle_timeout", Sleep: true,
 		})
 	case domain.CommandDelete:
 		lifecycle = protocol.NewDeleteRuntimeCommand(protocol.DeleteRuntimeCommand{CommandID: commandID, Lease: lease})

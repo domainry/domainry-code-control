@@ -46,6 +46,37 @@ func enqueueRuntimeProvision(ctx context.Context, executor commandExecutor, rend
 	return nil
 }
 
+func enqueueRuntimeCommand(
+	ctx context.Context,
+	executor commandExecutor,
+	renderer query.Renderer,
+	spec domain.RuntimeSpec,
+	kind domain.RuntimeCommandKind,
+	order uint16,
+	now int64,
+) error {
+	if ctx == nil || executor == nil || spec.Validate() != nil || spec.Driver != domain.DriverRemoteDocker ||
+		kind.Validate() != nil || order == 0 || now <= 0 {
+		return domain.ErrInvalid
+	}
+	commandID, err := newCommandID()
+	if err != nil {
+		return err
+	}
+	statement, arguments, err := query.NewInsertBuilder(renderer, commandTable).Columns(
+		"tenant_id", "command_id", "runtime_id", "owner_key", "node_id", "command_type", "command_order", "fencing_revision", "status", "error_code",
+		"created_at_ms", "delivered_at_ms", "completed_at_ms",
+	).Values(
+		spec.TenantID, commandID, string(spec.RuntimeID), string(spec.OwnerKey), string(spec.NodeID), string(kind), int64(order), int64(spec.FencingRevision), string(domain.CommandPending), "",
+		now, int64(0), int64(0),
+	).Build()
+	if err != nil {
+		return err
+	}
+	_, err = executor.ExecContext(ctx, statement, arguments...)
+	return err
+}
+
 func newCommandID() (string, error) {
 	var value [18]byte
 	if _, err := rand.Read(value[:]); err != nil {
@@ -83,6 +114,11 @@ func (repository *SQLRepository) ReconcileNodeCommands(
 		}
 		if observation.Status == "ready" {
 			if err := repository.finishCommandKind(ctx, nodeID, observation, domain.CommandStart, domain.CommandCompleted, "", now); err != nil {
+				return err
+			}
+		}
+		if observation.Status == "stopped" {
+			if err := repository.finishCommandKind(ctx, nodeID, observation, domain.CommandStop, domain.CommandCompleted, "", now); err != nil {
 				return err
 			}
 		}

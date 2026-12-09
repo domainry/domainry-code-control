@@ -144,6 +144,36 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 			return err
 		}
 	}
+	for _, observation := range value.RuntimeObservations {
+		var supersededBy domain.RuntimeCommandKind
+		switch observation.State {
+		case domain.StateReady:
+			supersededBy = domain.CommandStop
+		case domain.StateStopped:
+			supersededBy = domain.CommandStart
+		}
+		if supersededBy != "" {
+			outstanding, err := outstandingRuntimeCommand(ctx, transaction, repository.renderer, observation, supersededBy)
+			if err != nil {
+				return err
+			}
+			if outstanding {
+				continue
+			}
+		}
+		statement, arguments, err := buildObservationUpdate(repository.renderer, observation)
+		if err != nil {
+			return err
+		}
+		result, err := transaction.ExecContext(ctx, statement, arguments...)
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil || changed != 1 {
+			return domain.ErrObservationDrift
+		}
+	}
 	statement, arguments, err := query.NewUpdateBuilder(repository.renderer, nodeTable).
 		Set("heartbeat_sequence", int64(value.Sequence)).Set("status", value.Status).Set("capabilities_json", string(value.CapabilitiesJSON)).
 		Set("last_seen_at_ms", value.ObservedAt.UTC().UnixMilli()).Set("updated_at_ms", value.ObservedAt.UTC().UnixMilli()).
@@ -160,4 +190,29 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 		return handlers.ErrNodeAuthentication
 	}
 	return transaction.Commit(ctx)
+}
+
+func outstandingRuntimeCommand(
+	ctx context.Context,
+	executor interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	},
+	renderer query.Renderer,
+	observation domain.Observation,
+	kind domain.RuntimeCommandKind,
+) (bool, error) {
+	statement, arguments, err := query.NewSelectBuilder(renderer, commandTable).Projections(query.Project(query.CountAll())).Where(query.And(
+		query.Equal("tenant_id", observation.TenantID), query.Equal("runtime_id", string(observation.RuntimeID)),
+		query.Equal("owner_key", string(observation.OwnerKey)), query.Equal("node_id", string(observation.NodeID)),
+		query.Equal("fencing_revision", int64(observation.FencingRevision)), query.Equal("command_type", string(kind)),
+		query.Or(query.Equal("status", string(domain.CommandPending)), query.Equal("status", string(domain.CommandDelivered))),
+	)).Build()
+	if err != nil {
+		return false, err
+	}
+	var count int64
+	if err := executor.QueryRowContext(ctx, statement, arguments...).Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }

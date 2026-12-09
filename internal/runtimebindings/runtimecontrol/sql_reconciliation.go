@@ -28,7 +28,14 @@ func (repository *SQLRepository) ListRuntimeReconciliation(
 	projections = append(projections, qualified("o", "user_id"), qualified("o", "execution_profile"))
 	statement, arguments, err := query.NewSelectBuilder(repository.renderer, runtimeTable).Alias("r").Projections(projections...).
 		Join(ownerRuntimeJoin("r", "o")).
-		Where(query.EqualValue(query.QualifiedColumn("r", "driver"), string(driver))).
+		Where(query.And(
+			query.EqualValue(query.QualifiedColumn("r", "driver"), string(driver)),
+			query.Or(
+				query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateProvisioning)),
+				query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateReady)),
+				query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateFailed)),
+			),
+		)).
 		OrderBy(query.AscendingExpression(query.QualifiedColumn("r", "updated_at_ms")), query.AscendingExpression(query.QualifiedColumn("r", "runtime_id"))).
 		Limit(int(limit)).Build()
 	if err != nil {

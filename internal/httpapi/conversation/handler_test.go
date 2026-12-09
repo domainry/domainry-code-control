@@ -8,7 +8,7 @@ import (
 
 	"github.com/domainry/praxis-control/internal/composition/guardclient"
 	"github.com/domainry/praxis-control/internal/composition/runtimeconnections"
-	protocol "github.com/domainry/praxis-protocol/go/v7"
+	protocol "github.com/domainry/praxis-protocol/go/v8"
 )
 
 type retryRuntimeStub struct {

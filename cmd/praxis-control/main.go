@@ -132,6 +132,7 @@ func run() error {
 		return err
 	}
 	var runtimeReconciler *runtimehandlers.RuntimeReconciler
+	var runtimeDriver runtimehandlers.RuntimeDriver
 	if runtimeConfig.RuntimeDriver() == domain.DriverKubernetes || runtimeConfig.RuntimeDriver() == domain.DriverLocalDocker {
 		accessSecrets, secretErr := runtimecomposition.OpenRuntimeAccessSecretsFromEnvironment()
 		if secretErr != nil {
@@ -146,30 +147,33 @@ func run() error {
 		if bindingErr != nil {
 			return bindingErr
 		}
-		var driver runtimehandlers.RuntimeDriver
 		switch runtimeConfig.RuntimeDriver() {
 		case domain.DriverKubernetes:
 			kubernetesConfig, configErr := kubernetesdriver.ConfigFromEnvironment(runtimeConfig.SecurityProfileRevision, runtimeConfig.NetworkPolicyRevision)
 			if configErr != nil {
 				return configErr
 			}
-			driver, err = kubernetesdriver.OpenInCluster(kubernetesConfig)
+			runtimeDriver, err = kubernetesdriver.OpenInCluster(kubernetesConfig)
 		case domain.DriverLocalDocker:
 			localConfig, configErr := localdockerdriver.ConfigFromEnvironment(runtimeConfig.SecurityProfileRevision, runtimeConfig.NetworkPolicyRevision)
 			if configErr != nil {
 				return configErr
 			}
-			driver, err = localdockerdriver.Open(startupContext, localConfig)
+			runtimeDriver, err = localdockerdriver.Open(startupContext, localConfig)
 		}
 		if err != nil {
 			return err
 		}
 		runtimeReconciler, err = runtimehandlers.NewRuntimeReconciler(
-			repository, repository, bootstrapIssuer, driver, connectionBinder, runtimeConfig.RuntimeDriver(),
+			repository, repository, bootstrapIssuer, runtimeDriver, connectionBinder, runtimeConfig.RuntimeDriver(),
 		)
 		if err != nil {
 			return err
 		}
+	}
+	idleReconciler, err := runtimehandlers.NewRuntimeIdleReconciler(repository, connectionRegistry, runtimeDriver, runtimeConfig.RuntimeDriver())
+	if err != nil {
+		return err
 	}
 	nodeRegistration, err := noderegistry.Open(nodeRegistryConfig)
 	if err != nil {
@@ -269,6 +273,7 @@ func run() error {
 	if runtimeReconciler != nil {
 		go reconcileRuntimes(shutdownContext, runtimeReconciler)
 	}
+	go reconcileIdleRuntimes(shutdownContext, idleReconciler)
 	go func() {
 		<-shutdownContext.Done()
 		context, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -281,6 +286,21 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+func reconcileIdleRuntimes(ctx context.Context, reconciler *runtimehandlers.RuntimeIdleReconciler) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		reconcileContext, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		_ = reconciler.Reconcile(reconcileContext, time.Now().UTC())
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func reconcileWorkspaces(ctx context.Context, application *runtimehandlers.WorkspaceApplication) {

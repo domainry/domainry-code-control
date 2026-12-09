@@ -19,13 +19,14 @@ func (value NodeRegistration) Validate() error {
 }
 
 type NodeHeartbeatCommit struct {
-	NodeID           NodeID
-	ExpectedSequence uint64
-	Sequence         uint64
-	Status           string
-	CapabilitiesJSON []byte
-	LaunchReceipts   []RuntimeLaunchReceipt
-	ObservedAt       time.Time
+	NodeID              NodeID
+	ExpectedSequence    uint64
+	Sequence            uint64
+	Status              string
+	CapabilitiesJSON    []byte
+	LaunchReceipts      []RuntimeLaunchReceipt
+	RuntimeObservations []Observation
+	ObservedAt          time.Time
 }
 
 func (value NodeHeartbeatCommit) Validate() error {
@@ -33,7 +34,7 @@ func (value NodeHeartbeatCommit) Validate() error {
 		!validIdentifier(value.Status) || len(value.CapabilitiesJSON) == 0 || len(value.CapabilitiesJSON) > 256<<10 || value.ObservedAt.IsZero() {
 		return ErrInvalid
 	}
-	if len(value.LaunchReceipts) > 4096 {
+	if len(value.LaunchReceipts) > 4096 || len(value.RuntimeObservations) > 4096 {
 		return ErrInvalid
 	}
 	runtimes := make(map[RuntimeID]struct{}, len(value.LaunchReceipts))
@@ -46,6 +47,20 @@ func (value NodeHeartbeatCommit) Validate() error {
 			containsReceiptResource(volumes, receipt.VolumeID) || containsReceiptResource(networks, receipt.NetworkID) {
 			return ErrInvalid
 		}
+	}
+	observations := make(map[RuntimeID]struct{}, len(value.RuntimeObservations))
+	for _, observation := range value.RuntimeObservations {
+		if observation.Validate() != nil || observation.Driver != DriverRemoteDocker || observation.NodeID != value.NodeID ||
+			!observation.ObservedAt.Equal(value.ObservedAt) || containsRuntimeReceipt(observations, observation.RuntimeID) {
+			return ErrInvalid
+		}
+		_, hasReceipt := runtimes[observation.RuntimeID]
+		if (observation.State == StateReady) != hasReceipt {
+			return ErrInvalid
+		}
+	}
+	if len(observations) != len(value.RuntimeObservations) || len(runtimes) > len(observations) {
+		return ErrInvalid
 	}
 	return nil
 }

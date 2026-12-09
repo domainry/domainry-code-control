@@ -7,7 +7,10 @@ import (
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 )
 
-var ErrConversationRuntimeNotFound = errors.New("conversation Runtime was not found")
+var (
+	ErrConversationRuntimeNotFound = errors.New("conversation Runtime was not found")
+	ErrConversationRuntimeWaking   = errors.New("conversation Runtime is waking")
+)
 
 type ConversationRuntime struct {
 	TenantID    string

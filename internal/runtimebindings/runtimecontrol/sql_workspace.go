@@ -132,6 +132,21 @@ func (repository *SQLRepository) RequestWorkspaceState(
 	if err != nil {
 		return domain.Workspace{}, false, err
 	}
+	if desired == domain.WorkspaceDesiredReady {
+		statement, arguments, err := buildRuntimeByOwnerQuery(repository.renderer, tenantID, current.OwnerKey)
+		if err != nil {
+			return domain.Workspace{}, false, err
+		}
+		runtime, runtimeState, err := scanRuntime(transaction.QueryRowContext(ctx, statement, arguments...))
+		if err != nil {
+			return domain.Workspace{}, false, err
+		}
+		if runtimeState == domain.StateStopped {
+			if err := wakeRuntime(ctx, transaction, repository.renderer, runtime, now.UTC()); err != nil {
+				return domain.Workspace{}, false, err
+			}
+		}
+	}
 	statement, arguments, err := query.NewUpdateBuilder(repository.renderer, workspaceTable).
 		Set("desired_state", string(next.DesiredState)).Set("state", string(next.State)).Set("desired_revision", int64(next.DesiredRevision)).
 		Set("desired_command_id", next.DesiredCommandID).Set("delete_data", next.DeleteData).Set("last_error_code", "").Set("updated_at_ms", next.UpdatedAt.UnixMilli()).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/domainry/domainry-orm/query"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
@@ -41,6 +42,13 @@ func (repository *SQLRepository) ResolveConversationRuntime(
 		if err := rows.Err(); err != nil {
 			return handlers.ConversationRuntime{}, err
 		}
+		woken, err := repository.wakeConversationRuntime(ctx, tenantID, userID, workspaceID)
+		if err != nil {
+			return handlers.ConversationRuntime{}, err
+		}
+		if woken {
+			return handlers.ConversationRuntime{}, handlers.ErrConversationRuntimeWaking
+		}
 		return handlers.ConversationRuntime{}, handlers.ErrConversationRuntimeNotFound
 	}
 	var resolved handlers.ConversationRuntime
@@ -59,6 +67,47 @@ func (repository *SQLRepository) ResolveConversationRuntime(
 		return handlers.ConversationRuntime{}, err
 	}
 	return resolved, nil
+}
+
+func (repository *SQLRepository) wakeConversationRuntime(
+	ctx context.Context,
+	tenantID string,
+	userID string,
+	workspaceID domain.WorkspaceID,
+) (bool, error) {
+	transaction, err := repository.profile.BeginWrite(ctx, repository.database)
+	if err != nil {
+		return false, err
+	}
+	defer transaction.Rollback(ctx)
+	workspace, err := repository.loadWorkspaceForUser(ctx, transaction, tenantID, userID, workspaceID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if workspace.State != domain.WorkspaceReady || workspace.DesiredState != domain.WorkspaceDesiredReady {
+		return false, nil
+	}
+	statement, arguments, err := buildRuntimeByOwnerQuery(repository.renderer, tenantID, workspace.OwnerKey)
+	if err != nil {
+		return false, err
+	}
+	spec, state, err := scanRuntime(transaction.QueryRowContext(ctx, statement, arguments...))
+	if err != nil {
+		return false, err
+	}
+	if state != domain.StateStopped {
+		return false, nil
+	}
+	if err := wakeRuntime(ctx, transaction, repository.renderer, spec, time.Now().UTC()); err != nil {
+		return false, err
+	}
+	if err := transaction.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 var _ handlers.ResolveConversationRuntimeCapabilities = (*SQLRepository)(nil)

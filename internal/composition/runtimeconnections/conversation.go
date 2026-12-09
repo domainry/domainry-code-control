@@ -13,7 +13,7 @@ import (
 	"time"
 
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v7"
+	protocol "github.com/domainry/praxis-protocol/go/v8"
 )
 
 const (
@@ -51,6 +51,67 @@ func (registry *Registry) ExecuteWorkspaceCommand(
 		return protocol.RuntimeWorkspaceCommandResult{}, ErrRuntimeConnectionUnavailable
 	}
 	return output, nil
+}
+
+func (registry *Registry) RuntimeActivity(
+	ctx context.Context,
+	now time.Time,
+	tenantID string,
+	runtimeID string,
+) (protocol.WorkspaceActivity, error) {
+	return registry.runtimeActivityRequest(ctx, now, tenantID, runtimeID, http.MethodGet, "/praxis/v1/activity")
+}
+
+func (registry *Registry) QuiesceRuntime(
+	ctx context.Context,
+	now time.Time,
+	tenantID string,
+	runtimeID string,
+) (protocol.WorkspaceActivity, error) {
+	return registry.runtimeActivityRequest(ctx, now, tenantID, runtimeID, http.MethodPost, "/praxis/v1/activity/quiesce")
+}
+
+func (registry *Registry) ResumeRuntime(
+	ctx context.Context,
+	now time.Time,
+	tenantID string,
+	runtimeID string,
+) (protocol.WorkspaceActivity, error) {
+	return registry.runtimeActivityRequest(ctx, now, tenantID, runtimeID, http.MethodPost, "/praxis/v1/activity/resume")
+}
+
+func (registry *Registry) runtimeActivityRequest(
+	ctx context.Context,
+	now time.Time,
+	tenantID string,
+	runtimeID string,
+	method string,
+	path string,
+) (protocol.WorkspaceActivity, error) {
+	connection, err := registry.ResolveVerified(ctx, now, tenantID, runtimeID)
+	if err != nil {
+		return protocol.WorkspaceActivity{}, err
+	}
+	var activity protocol.WorkspaceActivity
+	if _, err := registry.runtimeRequest(ctx, connection, method, path, nil, http.StatusOK, &activity); err != nil {
+		return protocol.WorkspaceActivity{}, err
+	}
+	lastActivityAt := time.UnixMilli(int64(activity.LastActivityAt)).UTC()
+	if int64(activity.LastActivityAt) <= 0 || lastActivityAt.After(now.UTC().Add(5*time.Minute)) ||
+		activity.ActiveRuns > 0 && activity.SafeCheckpoint != nil {
+		registry.invalidate(connection)
+		return protocol.WorkspaceActivity{}, ErrRuntimeConnectionUnavailable
+	}
+	if activity.SafeCheckpoint != nil {
+		createdAt := time.UnixMilli(int64(activity.SafeCheckpoint.CreatedAt)).UTC()
+		if activity.SafeCheckpoint.CheckpointID == "" || len(activity.SafeCheckpoint.CheckpointID) > 512 ||
+			strings.ContainsAny(activity.SafeCheckpoint.CheckpointID, "\x00\r\n\t ") || int64(activity.SafeCheckpoint.CreatedAt) <= 0 ||
+			createdAt.After(now.UTC().Add(5*time.Minute)) {
+			registry.invalidate(connection)
+			return protocol.WorkspaceActivity{}, ErrRuntimeConnectionUnavailable
+		}
+	}
+	return activity, nil
 }
 
 func (registry *Registry) ConversationRevision(

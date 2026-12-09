@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	protocol "github.com/domainry/praxis-protocol/go/v7"
+	protocol "github.com/domainry/praxis-protocol/go/v8"
 )
 
 func TestSignerBindsTargetSequenceCommandsAndLifetime(t *testing.T) {
