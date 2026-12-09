@@ -2,7 +2,9 @@ package runtimecontrol
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,43 @@ func TestWorkspaceCreateRejectsClientPlacementBeforeRepositoryAccess(t *testing.
 	}
 	if repository.calls != 0 {
 		t.Fatalf("repository calls=%d", repository.calls)
+	}
+}
+
+func TestRuntimeWorkspacePolicyContainsOnlyCredentialFreeRepositoryRoute(t *testing.T) {
+	binding, err := domain.NewRepositoryBinding(
+		"tenant-a", "repository-a", "connection-a", "domainry/praxis-code.git", "main", domain.RepositoryReadOnly, true,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository := &workspaceRepositoryStub{binding: binding}
+	application := newWorkspaceApplicationTest(t, repository)
+	workspace, err := domain.NewWorkspace("tenant-a", "workspace-a", "owner-a", domain.WorkspaceSpec{
+		DisplayName: "Workspace", CodingAgentProvider: "codex-acp", CodingAgentMode: domain.CodingAgentSmartApprove,
+		ExecutionProfile: "standard", WorkspaceDiskBytes: 1 << 30, RepositoryBindingID: "repository-a",
+	}, "create-a", workspaceApplicationTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, _, err := application.runtimeWorkspaceCommand(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(encoded)
+	for _, required := range []string{"https://git.example.com", "repository-a", binding.Revision, "read_only"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("route missing %q: %s", required, text)
+		}
+	}
+	for _, forbidden := range []string{"connection-a", "domainry/praxis-code.git", "secret", "grant", "github.com"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("route leaked %q: %s", forbidden, text)
+		}
 	}
 }
 
@@ -106,6 +145,8 @@ type workspaceRepositoryStub struct {
 	runtimeLookups int
 	nodeSelections int
 	reservations   int
+	binding        domain.RepositoryBinding
+	bindingErr     error
 }
 
 func (stub *workspaceRepositoryStub) Reserve(context.Context, domain.Owner, domain.RuntimeSpec) (domain.RuntimeSpec, error) {
@@ -166,6 +207,17 @@ func (stub *workspaceRepositoryStub) ApplyWorkspaceObservation(context.Context, 
 	return nil
 }
 
+func (stub *workspaceRepositoryStub) RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error) {
+	stub.calls++
+	if stub.bindingErr != nil {
+		return domain.RepositoryBinding{}, stub.bindingErr
+	}
+	if stub.binding.Validate() != nil {
+		return domain.RepositoryBinding{}, domain.ErrNotFound
+	}
+	return stub.binding, nil
+}
+
 type workspacePolicyStub struct{}
 
 func (workspacePolicyStub) Profile(string) (protocol.RuntimeProfile, bool) {
@@ -183,6 +235,10 @@ func (workspacePolicyStub) AllowsAgent(provider string, mode protocol.CodingAgen
 
 func (workspacePolicyStub) ControlConfiguration() protocol.ControlConfiguration {
 	return protocol.ControlConfiguration{}
+}
+
+func (workspacePolicyStub) GitRepositoryBrokerOrigin() string {
+	return "https://git.example.com"
 }
 
 func (workspacePolicyStub) RuntimeSpec(string, domain.RuntimeID, domain.OwnerKey, domain.NodeID, string) (domain.RuntimeSpec, error) {

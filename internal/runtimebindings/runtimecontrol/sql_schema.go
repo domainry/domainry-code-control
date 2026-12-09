@@ -26,6 +26,8 @@ const (
 	managementSecurityTable  = "praxis_control_management_security_events"
 	gitConnectionTable       = "praxis_git_provider_connections"
 	repositoryBindingTable   = "praxis_repository_bindings"
+	repositoryCommandTable   = "praxis_repository_management_commands"
+	repositoryAuditTable     = "praxis_repository_audit_events"
 	migrationOwner           = "runtime_control"
 	migrationVersion         = 1
 )
@@ -121,6 +123,18 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 			schema.Column("revision", schema.TextKey(71)).NotNull(), schema.Column("active", schema.Boolean()).NotNull(),
 			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("tenant_id", "repository_binding_id").Unique("tenant_id", "connection_id", "repository_path"),
+		schema.NewTable(repository.renderer, repositoryCommandTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("user_id", schema.TextKey(191)).NotNull(),
+			schema.Column("command_id", schema.TextKey(191)).NotNull(), schema.Column("operation", schema.TextKey(64)).NotNull(),
+			schema.Column("resource_id", schema.TextKey(191)).NotNull(), schema.Column("request_digest", schema.TextKey(71)).NotNull(),
+			schema.Column("resource_revision", schema.TextKey(71)).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "user_id", "command_id"),
+		schema.NewTable(repository.renderer, repositoryAuditTable).IfNotExists().Columns(
+			schema.Column("event_id", schema.TextKey(191)).NotNull(), schema.Column("tenant_id", schema.TextKey(191)).NotNull(),
+			schema.Column("user_id", schema.TextKey(191)).NotNull(), schema.Column("authorization_revision", schema.TextKey(191)).NotNull(),
+			schema.Column("operation", schema.TextKey(64)).NotNull(), schema.Column("resource_id", schema.TextKey(191)).NotNull(),
+			schema.Column("resource_revision", schema.TextKey(71)).NotNull(), schema.Column("occurred_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("event_id"),
 		schema.NewTable(repository.renderer, commandTable).IfNotExists().Columns(
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("command_id", schema.TextKey(191)).NotNull(),
 			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
@@ -189,6 +203,7 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 		schema.NewIndex(repository.renderer, "idx_praxis_launch_receipt_node", launchReceiptTable).Columns("node_id", "observed_at_ms", "runtime_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_kubernetes_receipt_time", kubernetesReceiptTable).Columns("tenant_id", "observed_at_ms", "runtime_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_control_security_time", managementSecurityTable).Columns("occurred_at_ms", "event_id"),
+		schema.NewIndex(repository.renderer, "idx_praxis_repository_audit_time", repositoryAuditTable).Columns("tenant_id", "occurred_at_ms", "event_id"),
 	}
 	for _, index := range indexes {
 		statement, _, err := repository.profile.ApplyCreateIndex(index).Build()

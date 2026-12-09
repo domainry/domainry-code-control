@@ -24,6 +24,14 @@ func PermissionDefinitions() []identitysdk.PermissionDefinition {
 			PermissionWorkspaceManage, "Manage coding workspaces", "Create and operate coding workspaces owned by the current user",
 			"管理编程工作区", "创建并操作当前用户拥有的编程工作区", "コーディングワークスペースを管理", "現在のユーザーが所有するコーディングワークスペースを作成および操作します",
 		),
+		permissionDefinition(
+			PermissionRepositoryConnectionManage, "Manage Git connections", "Create tenant-scoped Git provider connections without exposing credential values",
+			"管理 Git 连接", "创建租户范围的 Git 提供商连接且不暴露凭据值", "Git 接続を管理", "認証情報を公開せずにテナント単位の Git プロバイダー接続を作成します",
+		),
+		permissionDefinition(
+			PermissionRepositoryBindingManage, "Manage repository bindings", "Bind tenant repositories to approved Git connections and access modes",
+			"管理仓库绑定", "将租户仓库绑定到已批准的 Git 连接和访问模式", "リポジトリバインドを管理", "テナントのリポジトリを承認済み Git 接続とアクセスモードにバインドします",
+		),
 	}
 }
 

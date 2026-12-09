@@ -118,6 +118,44 @@ func TestManagementPreflightAllowsOnlyAuthorization(t *testing.T) {
 	}
 }
 
+func TestManagementCreatesTenantConnectionWithoutReturningCredentialReferences(t *testing.T) {
+	application := newManagementMutationTestApplication(t, PermissionRepositoryConnectionManage)
+	body := `{"connection_id":"connection-a","provider":"github","upstream_origin":"https://github.com","credential_secret_id":"secret-a","credential_grant_id":"grant-a","active":true}`
+	request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/git-connections", strings.NewReader(body))
+	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "connection-create-a")
+	response := httptest.NewRecorder()
+	application.handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || strings.Contains(response.Body.String(), "secret-a") || strings.Contains(response.Body.String(), "grant-a") {
+		t.Fatalf("status=%d body=%q", response.Code, response.Body.String())
+	}
+	if application.queries.connectionCalls != 1 || application.queries.connection.TenantID != "tenant-a" ||
+		application.queries.connectionMutation.TenantID != "tenant-a" || application.queries.connectionMutation.UserID != "user-a" {
+		t.Fatalf("connection=%+v mutation=%+v", application.queries.connection, application.queries.connectionMutation)
+	}
+}
+
+func TestManagementRejectsSelfDeclaredTenantAndDuplicateJSONBeforeMutation(t *testing.T) {
+	for name, body := range map[string]string{
+		"tenant":    `{"tenant_id":"tenant-b","connection_id":"connection-a","provider":"public","upstream_origin":"https://github.com","credential_secret_id":"","credential_grant_id":"","active":true}`,
+		"duplicate": `{"connection_id":"connection-a","connection_id":"connection-b","provider":"public","upstream_origin":"https://github.com","credential_secret_id":"","credential_grant_id":"","active":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			application := newManagementMutationTestApplication(t, PermissionRepositoryConnectionManage)
+			request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/git-connections", strings.NewReader(body))
+			request.Header.Set("Authorization", "Bearer human-access-token")
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Idempotency-Key", "connection-create-a")
+			response := httptest.NewRecorder()
+			application.handler.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || application.queries.connectionCalls != 0 {
+				t.Fatalf("status=%d calls=%d", response.Code, application.queries.connectionCalls)
+			}
+		})
+	}
+}
+
 type managementTestApplication struct {
 	handler       http.Handler
 	authenticator *authenticatorStub
@@ -139,6 +177,39 @@ func newManagementTestApplication(t *testing.T, scope identitysdk.DataScope) man
 		t.Fatal(err)
 	}
 	return managementTestApplication{handler: handler, authenticator: authenticator, queries: queries, rateLimiter: rateLimiter, security: security}
+}
+
+func newManagementMutationTestApplication(t *testing.T, permission string) managementTestApplication {
+	t.Helper()
+	authenticator := &authenticatorStub{principal: managementPrincipalFor(permission)}
+	queries := &managementQueriesStub{}
+	rateLimiter := &rateLimiterStub{decision: ManagementRateLimitDecision{Allowed: true}}
+	security := &securityRecorderStub{}
+	handler, err := NewManagementHandler(Config{
+		AllowedOrigins: []string{"https://console.example.com"}, Clock: fixedClock{},
+	}, authenticator, queries, rateLimiter, security)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return managementTestApplication{handler: handler, authenticator: authenticator, queries: queries, rateLimiter: rateLimiter, security: security}
+}
+
+func managementPrincipalFor(permission string) identitysdk.Principal {
+	separator := strings.LastIndexByte(permission, '.')
+	resource, action := identitysdk.ResourceType(permission[:separator]), identitysdk.Action(permission[separator+1:])
+	bundle := &identitysdk.AccessBundle{
+		ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "revision-a", ExpiresAt: managementTestNow.Add(time.Hour),
+		Subject:        identitysdk.Subject{TenantID: "tenant-a", SubjectID: "user-a"},
+		FunctionGrants: []identitysdk.FunctionGrant{{Resource: resource, Action: action, Effect: identitysdk.EffectAllow}},
+		DataPolicies: []identitysdk.DataPolicy{{
+			Key: "management-access", Resource: resource, Action: action, Effect: identitysdk.EffectAllow,
+			DataScopes: []identitysdk.DataScope{identitysdk.DataScopeAll},
+		}},
+	}
+	return identitysdk.Principal{
+		ContractVersion: identitysdk.PrincipalContextContractVersion, Known: true, TenantID: "tenant-a", UserID: "user-a",
+		AuthorizationRevision: "revision-a", AccessBundle: bundle,
+	}
 }
 
 func managementPrincipal(scope identitysdk.DataScope) identitysdk.Principal {
@@ -178,9 +249,31 @@ func (stub *authenticatorStub) Authenticate(context.Context, string) (identitysd
 }
 
 type managementQueriesStub struct {
-	runtimeQuery   handlers.RuntimeManagementQuery
-	workspaceQuery handlers.WorkspaceManagementQuery
-	runtimeCalls   int
+	runtimeQuery       handlers.RuntimeManagementQuery
+	workspaceQuery     handlers.WorkspaceManagementQuery
+	runtimeCalls       int
+	connection         domain.GitProviderConnection
+	connectionMutation handlers.RepositoryMutation
+	connectionCalls    int
+}
+
+func (stub *managementQueriesStub) CreateGitProviderConnection(
+	_ context.Context,
+	value domain.GitProviderConnection,
+	mutation handlers.RepositoryMutation,
+) (domain.GitProviderConnection, bool, error) {
+	stub.connectionCalls++
+	stub.connection = value
+	stub.connectionMutation = mutation
+	return value, false, nil
+}
+
+func (stub *managementQueriesStub) CreateRepositoryBinding(
+	_ context.Context,
+	value domain.RepositoryBinding,
+	_ handlers.RepositoryMutation,
+) (domain.RepositoryBinding, bool, error) {
+	return value, false, nil
 }
 
 func (stub *managementQueriesStub) ListRuntimeManagement(_ context.Context, input handlers.RuntimeManagementQuery) (handlers.RuntimeManagementPage, error) {

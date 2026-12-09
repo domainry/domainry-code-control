@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type fileConfiguration struct {
 	CodingAgents            []CodingAgentPolicy       `json:"codingAgents"`
 	SecurityProfileRevision string                    `json:"securityProfileRevision"`
 	NetworkPolicyRevision   string                    `json:"networkPolicyRevision"`
+	GitBrokerOrigin         string                    `json:"gitBrokerOrigin"`
 }
 
 type Config struct {
@@ -36,11 +38,13 @@ type Config struct {
 	CodingAgents            []CodingAgentPolicy
 	SecurityProfileRevision string
 	NetworkPolicyRevision   string
+	GitBrokerOrigin         string
+	development             bool
 	profiles                map[string]protocol.RuntimeProfile
 	agents                  map[string]map[protocol.CodingAgentMode]struct{}
 }
 
-func FromEnvironment() (Config, error) {
+func FromEnvironment(development bool) (Config, error) {
 	file := strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_RUNTIME_CONFIG_FILE"))
 	if file == "" {
 		return Config{}, errors.New("Control Runtime configuration file is required")
@@ -66,6 +70,7 @@ func FromEnvironment() (Config, error) {
 	config := Config{
 		Driver: input.Driver, RuntimeImage: input.RuntimeImage, RuntimeProfiles: input.RuntimeProfiles, CodingAgents: input.CodingAgents,
 		SecurityProfileRevision: input.SecurityProfileRevision, NetworkPolicyRevision: input.NetworkPolicyRevision,
+		GitBrokerOrigin: strings.TrimSpace(input.GitBrokerOrigin), development: development,
 	}
 	if err := config.initialize(); err != nil {
 		return Config{}, err
@@ -76,7 +81,7 @@ func FromEnvironment() (Config, error) {
 func (config *Config) initialize() error {
 	if config == nil || config.Driver.Validate() != nil || config.Driver == domain.DriverLocalDocker ||
 		(domain.Image{Reference: config.RuntimeImage.Reference, Digest: config.RuntimeImage.Digest}).Validate() != nil ||
-		!validIdentifier(config.SecurityProfileRevision) || !validIdentifier(config.NetworkPolicyRevision) ||
+		!validIdentifier(config.SecurityProfileRevision) || !validIdentifier(config.NetworkPolicyRevision) || !validBrokerOrigin(config.GitBrokerOrigin, config.development) ||
 		len(config.RuntimeProfiles) == 0 || len(config.RuntimeProfiles) > 32 || len(config.CodingAgents) == 0 || len(config.CodingAgents) > 16 {
 		return errors.New("Control Runtime configuration is invalid")
 	}
@@ -135,6 +140,10 @@ func (config Config) RuntimeDriver() domain.DriverKind {
 	return config.Driver
 }
 
+func (config Config) GitRepositoryBrokerOrigin() string {
+	return config.GitBrokerOrigin
+}
+
 func (config Config) ControlConfiguration() protocol.ControlConfiguration {
 	profiles := append([]protocol.RuntimeProfile(nil), config.RuntimeProfiles...)
 	return protocol.ControlConfiguration{ProtocolVersion: protocol.CurrentProtocolVersion(), RuntimeImage: config.RuntimeImage, RuntimeProfiles: profiles}
@@ -163,4 +172,16 @@ func (config Config) RuntimeSpec(tenantID string, runtimeID domain.RuntimeID, ow
 
 func validIdentifier(value string) bool {
 	return domain.Owner{TenantID: value, UserID: "validation", ExecutionProfile: "validation"}.Validate() == nil
+}
+
+func validBrokerOrigin(raw string, development bool) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || raw == "" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawPath != "" ||
+		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return false
+	}
+	if parsed.Scheme == "https" {
+		return true
+	}
+	return development && parsed.Scheme == "http"
 }

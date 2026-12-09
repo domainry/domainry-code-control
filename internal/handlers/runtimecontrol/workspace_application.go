@@ -32,6 +32,7 @@ type WorkspaceRepository interface {
 	ListWorkspacesForUser(context.Context, string, string, *domain.WorkspaceID, uint32) ([]domain.Workspace, *domain.WorkspaceID, error)
 	ListWorkspacesForReconciliation(context.Context, uint16) ([]domain.WorkspaceReconciliation, error)
 	ApplyWorkspaceObservation(context.Context, string, domain.Workspace, uint64, bool) error
+	RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error)
 }
 
 type WorkspaceRuntimePolicy interface {
@@ -39,6 +40,7 @@ type WorkspaceRuntimePolicy interface {
 	Profile(string) (protocol.RuntimeProfile, bool)
 	AllowsAgent(string, protocol.CodingAgentMode) bool
 	ControlConfiguration() protocol.ControlConfiguration
+	GitRepositoryBrokerOrigin() string
 	RuntimeSpec(string, domain.RuntimeID, domain.OwnerKey, domain.NodeID, string) (domain.RuntimeSpec, error)
 }
 
@@ -158,7 +160,7 @@ func (application *WorkspaceApplication) create(
 	input protocol.CreateWorkspaceCommand,
 	now time.Time,
 ) (protocol.WorkspaceCommandResult, error) {
-	if input.PreferredNodeID != nil || input.Spec.RepositoryBindingID != nil || input.Spec.EnvironmentID != nil || input.Spec.BudgetID != nil {
+	if input.PreferredNodeID != nil || input.Spec.EnvironmentID != nil || input.Spec.BudgetID != nil {
 		return protocol.WorkspaceCommandResult{}, domain.ErrInvalid
 	}
 	workspaceID := domain.WorkspaceID(input.WorkspaceID)
@@ -170,6 +172,13 @@ func (application *WorkspaceApplication) create(
 	}
 	if input.Spec.RequestedModelID != nil {
 		spec.RequestedModelID = *input.Spec.RequestedModelID
+	}
+	if input.Spec.RepositoryBindingID != nil {
+		spec.RepositoryBindingID = string(*input.Spec.RepositoryBindingID)
+		binding, bindingErr := application.repository.RepositoryBinding(ctx, tenantID, spec.RepositoryBindingID)
+		if bindingErr != nil || !binding.Active {
+			return protocol.WorkspaceCommandResult{}, domain.ErrInvalid
+		}
 	}
 	profile, found := application.policy.Profile(spec.ExecutionProfile)
 	if workspaceID.Validate() != nil || !ValidScopeIdentifier(commandID) || spec.Validate() != nil || !found ||
@@ -311,11 +320,17 @@ func (application *WorkspaceApplication) workspace(ctx context.Context, tenantID
 		modelValue := value.Spec.RequestedModelID
 		model = &modelValue
 	}
+	var repositoryBindingID *protocol.RepositoryBindingID
+	if value.Spec.RepositoryBindingID != "" {
+		bindingID := protocol.RepositoryBindingID(value.Spec.RepositoryBindingID)
+		repositoryBindingID = &bindingID
+	}
 	return protocol.Workspace{
 		WorkspaceID: protocol.WorkspaceID(value.WorkspaceID), RuntimeOwnerKey: protocol.RuntimeOwnerKey(value.OwnerKey),
 		Spec: protocol.WorkspaceSpec{
 			DisplayName: value.Spec.DisplayName, CodingAgentProvider: value.Spec.CodingAgentProvider, CodingAgentMode: protocol.CodingAgentMode(value.Spec.CodingAgentMode),
 			RequestedModelID: model, ExecutionProfile: value.Spec.ExecutionProfile, WorkspaceDiskBytes: value.Spec.WorkspaceDiskBytes,
+			RepositoryBindingID: repositoryBindingID,
 		},
 		Status: protocol.WorkspaceStatus(value.State), AssignedNodeID: nodeIDPointer(runtime.NodeID), ActiveRuntimeID: runtimeIDPointer(runtime.RuntimeID),
 		CreatedAt: protocol.UnixMillis(value.CreatedAt.UnixMilli()), UpdatedAt: protocol.UnixMillis(value.UpdatedAt.UnixMilli()),
@@ -366,7 +381,7 @@ func (application *WorkspaceApplication) reconcileOne(ctx context.Context, item 
 		}
 		return application.repository.ApplyWorkspaceObservation(ctx, item.Owner.UserID, observed, revision, false)
 	}
-	command, commandID, err := runtimeWorkspaceCommand(workspace)
+	command, commandID, err := application.runtimeWorkspaceCommand(ctx, workspace)
 	if err != nil {
 		return err
 	}
@@ -406,7 +421,10 @@ func (application *WorkspaceApplication) reconcileOne(ctx context.Context, item 
 	return application.repository.ApplyWorkspaceObservation(ctx, item.Owner.UserID, observed, revision, remove)
 }
 
-func runtimeWorkspaceCommand(workspace domain.Workspace) (protocol.RuntimeWorkspaceCommand, protocol.CommandID, error) {
+func (application *WorkspaceApplication) runtimeWorkspaceCommand(
+	ctx context.Context,
+	workspace domain.Workspace,
+) (protocol.RuntimeWorkspaceCommand, protocol.CommandID, error) {
 	commandID := protocol.CommandID(reconciliationCommandID(workspace))
 	workspaceID := protocol.WorkspaceID(workspace.WorkspaceID)
 	switch workspace.DesiredState {
@@ -417,11 +435,32 @@ func runtimeWorkspaceCommand(workspace domain.Workspace) (protocol.RuntimeWorksp
 				value := workspace.Spec.RequestedModelID
 				model = &value
 			}
+			var repositoryRoute *protocol.RuntimeRepositoryRoute
+			if workspace.Spec.RepositoryBindingID != "" {
+				binding, err := application.repository.RepositoryBinding(ctx, workspace.TenantID, workspace.Spec.RepositoryBindingID)
+				if err != nil || !binding.Active {
+					return protocol.RuntimeWorkspaceCommand{}, "", domain.ErrInvalid
+				}
+				access := protocol.RuntimeRepositoryReadOnly
+				if binding.Access == domain.RepositoryReadWrite {
+					access = protocol.RuntimeRepositoryReadWrite
+				}
+				var checkout *string
+				if binding.DefaultBranch != "" {
+					branch := binding.DefaultBranch
+					checkout = &branch
+				}
+				repositoryRoute = &protocol.RuntimeRepositoryRoute{
+					BrokerOrigin:        application.policy.GitRepositoryBrokerOrigin(),
+					RepositoryBindingID: protocol.RepositoryBindingID(binding.RepositoryBindingID),
+					BindingRevision:     binding.Revision, CheckoutRevision: checkout, Access: access,
+				}
+			}
 			policy := protocol.RuntimeWorkspacePolicy{
 				Execution: protocol.NewRuntimeExternalAgentRoute(protocol.RuntimeCodingAgentRoute{
 					Provider: workspace.Spec.CodingAgentProvider, Mode: protocol.CodingAgentMode(workspace.Spec.CodingAgentMode), Model: model,
 				}),
-				Repository: nil, WorkspaceDiskBytes: workspace.Spec.WorkspaceDiskBytes,
+				Repository: repositoryRoute, WorkspaceDiskBytes: workspace.Spec.WorkspaceDiskBytes,
 			}
 			return protocol.NewEnsureRuntimeWorkspaceCommand(protocol.EnsureRuntimeWorkspaceCommand{
 				CommandID: commandID, WorkspaceID: workspaceID, PolicyRevision: workspace.PolicyRevision, Policy: policy,

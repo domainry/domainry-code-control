@@ -81,7 +81,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	runtimeConfig, err := runtimeconfiguration.FromEnvironment()
+	runtimeConfig, err := runtimeconfiguration.FromEnvironment(identityConfig.Development)
 	if err != nil {
 		return err
 	}
