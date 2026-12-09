@@ -1,18 +1,23 @@
 # syntax=docker/dockerfile:1.7
-FROM rust:1.85-bookworm AS builder
-WORKDIR /build/domainry-code-control
-COPY . .
-RUN cargo build --locked --release
+FROM golang:1.27.4-bookworm AS builder
+WORKDIR /build/praxis-control
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN mkdir -p /out \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/praxis-control ./cmd/praxis-control
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl libsqlite3-0 \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10002 --shell /usr/sbin/nologin domainry-control \
-    && mkdir -p /var/lib/domainry-control \
-    && chown domainry-control:domainry-control /var/lib/domainry-control
-COPY --from=builder /build/domainry-code-control/target/release/domainry-code-control /usr/local/bin/domainry-code-control
+    && useradd --create-home --uid 10002 --shell /usr/sbin/nologin praxis-control \
+    && mkdir -p /var/lib/praxis-control \
+    && chown praxis-control:praxis-control /var/lib/praxis-control
+COPY --from=builder /out/praxis-control /usr/local/bin/praxis-control
+WORKDIR /var/lib/praxis-control
 USER 10002:10002
 EXPOSE 31900
-ENTRYPOINT ["/usr/local/bin/domainry-code-control"]
+ENTRYPOINT ["/usr/local/bin/praxis-control"]
 

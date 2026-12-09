@@ -1,0 +1,27 @@
+import type { MessageShape } from "./types";
+
+export const zhCN: MessageShape = {
+  eyebrow: "编码运维", title: "资源", description: "查看当前组织拥有的编码 Runtime 和 Workspace。", refresh: "刷新",
+  runtimes: "Runtime", workspaces: "Workspace", tenantBoundary: "组织边界",
+  tenantBoundaryDescription: "仅返回你在当前组织中获准查看的资源；本页面不会自行提交租户身份。",
+  runtimeFilters: "Runtime 筛选", workspaceFilters: "Workspace 筛选", state: "状态", driver: "驱动", userId: "用户 ID",
+  executionProfile: "执行规格", allStates: "全部状态", allDrivers: "全部驱动", filterUserPlaceholder: "精确用户 ID",
+  filterProfilePlaceholder: "精确执行规格", applyFilters: "应用筛选", clearFilters: "清除", invalidFilter: "请输入精确 ID，只能包含字母、数字、点、下划线、冒号或连字符。", sortBy: "排序字段", direction: "排序方向",
+  updated: "更新时间", created: "创建时间", ascending: "升序", descending: "降序", runtimeId: "Runtime ID",
+  workspaceId: "Workspace ID", status: "状态", resources: "资源", runtime: "Runtime", profile: "规格", path: "相对路径", details: "详情",
+  runtimeDetails: "Runtime 详情", runtimeDetailsDescription: "只读核对启动、健康、容量和策略事实；不暴露内部地址或凭据。",
+  workspaceDetails: "Workspace 详情", workspaceDetailsDescription: "只读核对 Workspace 身份和生命周期；这里不提供文件或终端访问。",
+  relatedWorkspaces: "关联 Workspace", relatedSummary: "显示 {shown} 条，共 {total} 条", noRelatedWorkspaces: "该 Runtime 尚未绑定 Workspace。", relatedWorkspacesFailed: "无法加载关联 Workspace。",
+  close: "关闭", identity: "身份", health: "健康状态", capacity: "容量", launchFacts: "不可变启动事实", imageReference: "镜像引用",
+  imageDigest: "镜像 Digest", nodeId: "节点 ID", notApplicable: "不适用", notReported: "未上报", observed: "最近观测",
+  securityProfile: "安全策略版本", networkPolicy: "网络策略版本", fencingRevision: "隔离代次", cpu: "CPU", memory: "内存",
+  volume: "存储卷", pidLimit: "PID 上限", idleTimeout: "空闲超时", readOnlyRoot: "只读根文件系统", yes: "是", no: "否",
+  loadingRuntimes: "正在加载 Runtime…", loadingWorkspaces: "正在加载 Workspace…",
+  emptyRuntimes: "当前组织没有符合筛选条件的 Runtime。", emptyWorkspaces: "当前组织没有符合筛选条件的 Workspace。",
+  loadFailed: "无法加载资源。", forbidden: "你没有查看当前组织全部资源的权限。", rateLimited: "请求过于频繁，请稍后重试。",
+  retry: "重试", stale: "正在显示上一次成功结果，请刷新确认当前状态。", pageSummary: "第 {start}–{end} 条，共 {total} 条",
+  pageNumber: "第 {page} 页，共 {pages} 页", previous: "上一页", next: "下一页", rowsPerPage: "每页行数",
+  openDetails: "打开 {id} 的详情", ready: "就绪", provisioning: "创建中", stopping: "停止中", stopped: "已停止", failed: "失败",
+  active: "可用", deleting: "删除中", local_docker: "本地 Docker", remote_docker: "远程 Docker", kubernetes: "Kubernetes",
+  secondShort: "{value} 秒", minuteShort: "{value} 分钟", hourShort: "{value} 小时",
+};

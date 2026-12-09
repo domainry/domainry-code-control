@@ -1,0 +1,28 @@
+import type { MessageShape } from "./types";
+
+export const jaJP: MessageShape = {
+  eyebrow: "コード運用", title: "リソース", description: "現在の組織が所有する Coding Runtime と Workspace を確認します。", refresh: "更新",
+  runtimes: "Runtime", workspaces: "Workspace", tenantBoundary: "組織の境界",
+  tenantBoundaryDescription: "現在の組織で許可されたリソースだけを返します。このページからテナント ID は送信しません。",
+  runtimeFilters: "Runtime フィルター", workspaceFilters: "Workspace フィルター", state: "状態", driver: "ドライバー", userId: "ユーザー ID",
+  executionProfile: "実行プロファイル", allStates: "すべての状態", allDrivers: "すべてのドライバー", filterUserPlaceholder: "完全なユーザー ID",
+  filterProfilePlaceholder: "完全なプロファイル", applyFilters: "適用", clearFilters: "クリア", invalidFilter: "完全な ID を入力してください。使用できる文字は英数字、ピリオド、アンダースコア、コロン、ハイフンです。", sortBy: "並び順", direction: "方向",
+  updated: "更新日時", created: "作成日時", ascending: "昇順", descending: "降順", runtimeId: "Runtime ID",
+  workspaceId: "Workspace ID", status: "状態", resources: "リソース", runtime: "Runtime", profile: "プロファイル", path: "相対パス", details: "詳細",
+  runtimeDetails: "Runtime の詳細", runtimeDetailsDescription: "起動、状態、容量、ポリシーを読み取り専用で確認します。内部 Endpoint や認証情報は表示しません。",
+  workspaceDetails: "Workspace の詳細", workspaceDetailsDescription: "Workspace の識別情報とライフサイクルを読み取り専用で確認します。ファイルやターミナルにはアクセスできません。",
+  relatedWorkspaces: "関連 Workspace", relatedSummary: "{total} 件中 {shown} 件を表示", noRelatedWorkspaces: "この Runtime に紐づく Workspace はありません。", relatedWorkspacesFailed: "関連 Workspace を読み込めませんでした。",
+  close: "閉じる", identity: "識別情報", health: "ヘルス", capacity: "容量", launchFacts: "変更不可の起動情報", imageReference: "イメージ参照",
+  imageDigest: "イメージ Digest", nodeId: "ノード ID", notApplicable: "対象外", notReported: "未報告", observed: "最終観測",
+  securityProfile: "セキュリティプロファイルのリビジョン", networkPolicy: "ネットワークポリシーのリビジョン", fencingRevision: "フェンシングリビジョン",
+  cpu: "CPU", memory: "メモリ", volume: "ボリューム", pidLimit: "PID 上限", idleTimeout: "アイドルタイムアウト",
+  readOnlyRoot: "読み取り専用ルートファイルシステム", yes: "はい", no: "いいえ", loadingRuntimes: "Runtime を読み込んでいます…",
+  loadingWorkspaces: "Workspace を読み込んでいます…", emptyRuntimes: "この組織には条件に一致する Runtime がありません。",
+  emptyWorkspaces: "この組織には条件に一致する Workspace がありません。", loadFailed: "リソースを読み込めませんでした。",
+  forbidden: "組織全体のリソースを表示する権限がありません。", rateLimited: "リクエストが多すぎます。しばらく待って再試行してください。",
+  retry: "再試行", stale: "最後に成功した結果を表示しています。更新して現在の状態を確認してください。", pageSummary: "{start}～{end} / {total}",
+  pageNumber: "{pages} ページ中 {page} ページ", previous: "前へ", next: "次へ", rowsPerPage: "1 ページの行数",
+  openDetails: "{id} の詳細を開く", ready: "準備完了", provisioning: "準備中", stopping: "停止中", stopped: "停止済み", failed: "失敗",
+  active: "有効", deleting: "削除中", local_docker: "ローカル Docker", remote_docker: "リモート Docker", kubernetes: "Kubernetes",
+  secondShort: "{value} 秒", minuteShort: "{value} 分", hourShort: "{value} 時間",
+};

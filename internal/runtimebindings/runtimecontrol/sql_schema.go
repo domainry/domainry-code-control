@@ -1,0 +1,144 @@
+package runtimecontrol
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"strings"
+
+	ormdialect "github.com/domainry/domainry-orm/dialect"
+	ormdriver "github.com/domainry/domainry-orm/driver"
+	"github.com/domainry/domainry-orm/schema"
+)
+
+const (
+	ownerTable               = "praxis_runtime_owners"
+	runtimeTable             = "praxis_runtimes"
+	workspaceTable           = "praxis_control_workspaces"
+	commandTable             = "praxis_runtime_commands"
+	nodeTable                = "praxis_control_nodes"
+	managementRateLimitTable = "praxis_control_management_rate_limits"
+	managementSecurityTable  = "praxis_control_management_security_events"
+	migrationOwner           = "runtime_control"
+	migrationVersion         = 1
+)
+
+type MigrationRegistrar interface {
+	ApplyOwnedMigration(context.Context, string, uint, string, string, func(context.Context) error) error
+}
+
+type SQLRepository struct {
+	database *sql.DB
+	profile  ormdriver.Profile
+	renderer ormdialect.Renderer
+}
+
+func NewSQLRepository(database *sql.DB, profile ormdriver.Profile, renderer ormdialect.Renderer) (*SQLRepository, error) {
+	if database == nil || profile == nil || renderer.Name() != profile.Name() {
+		return nil, errors.New("Runtime Control SQL binding configuration is invalid")
+	}
+	return &SQLRepository{database: database, profile: profile, renderer: renderer}, nil
+}
+
+func (repository *SQLRepository) Prepare(ctx context.Context, migrations MigrationRegistrar) error {
+	if repository == nil || migrations == nil {
+		return errors.New("Runtime Control migration registrar is required")
+	}
+	statements, err := repository.baselineStatements()
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
+	return migrations.ApplyOwnedMigration(ctx, migrationOwner, migrationVersion, "baseline", hex.EncodeToString(digest[:]), func(ctx context.Context) error {
+		for _, statement := range statements {
+			if _, err := repository.database.ExecContext(ctx, statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (repository *SQLRepository) baselineStatements() ([]string, error) {
+	tables := []*schema.TableBuilder{
+		schema.NewTable(repository.renderer, ownerTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
+			schema.Column("user_id", schema.TextKey(191)).NotNull(), schema.Column("execution_profile", schema.TextKey(191)).NotNull(),
+			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "owner_key").Unique("tenant_id", "user_id", "execution_profile"),
+		schema.NewTable(repository.renderer, runtimeTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("runtime_id", schema.TextKey(191)).NotNull(),
+			schema.Column("owner_key", schema.TextKey(191)).NotNull(), schema.Column("driver", schema.TextKey(32)).NotNull(),
+			schema.Column("node_id", schema.TextKey(191)).NotNull(), schema.Column("image_reference", schema.TextKey(512)).NotNull(),
+			schema.Column("image_digest", schema.TextKey(71)).NotNull(), schema.Column("cpu_count", schema.BigInt()).NotNull(),
+			schema.Column("memory_bytes", schema.BigInt()).NotNull(), schema.Column("volume_bytes", schema.BigInt()).NotNull(),
+			schema.Column("pid_limit", schema.BigInt()).NotNull(), schema.Column("idle_timeout_ms", schema.BigInt()).NotNull(),
+			schema.Column("read_only_root_fs", schema.Boolean()).NotNull(), schema.Column("security_profile_revision", schema.TextKey(191)).NotNull(),
+			schema.Column("network_policy_revision", schema.TextKey(191)).NotNull(), schema.Column("fencing_revision", schema.BigInt()).NotNull(),
+			schema.Column("spec_digest", schema.TextKey(71)).NotNull(), schema.Column("state", schema.TextKey(32)).NotNull(),
+			schema.Column("endpoint", schema.Text()).NotNull(), schema.Column("observed_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "runtime_id").Unique("tenant_id", "owner_key"),
+		schema.NewTable(repository.renderer, workspaceTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("workspace_id", schema.TextKey(191)).NotNull(),
+			schema.Column("owner_key", schema.TextKey(191)).NotNull(), schema.Column("relative_path", schema.TextKey(512)).NotNull(),
+			schema.Column("state", schema.TextKey(32)).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "workspace_id").Unique("tenant_id", "owner_key", "relative_path"),
+		schema.NewTable(repository.renderer, commandTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("command_id", schema.TextKey(191)).NotNull(),
+			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
+			schema.Column("node_id", schema.TextKey(191)).NotNull(),
+			schema.Column("command_type", schema.TextKey(32)).NotNull(),
+			schema.Column("command_order", schema.BigInt()).NotNull(),
+			schema.Column("fencing_revision", schema.BigInt()).NotNull(), schema.Column("status", schema.TextKey(32)).NotNull(),
+			schema.Column("error_code", schema.TextKey(64)).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("delivered_at_ms", schema.BigInt()).NotNull(), schema.Column("completed_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "command_id").Unique("command_id").Unique("tenant_id", "runtime_id", "fencing_revision", "command_type"),
+		schema.NewTable(repository.renderer, nodeTable).IfNotExists().Columns(
+			schema.Column("node_id", schema.TextKey(191)).NotNull(), schema.Column("public_key", schema.TextKey(256)).NotNull(),
+			schema.Column("registration_issued_at_ms", schema.BigInt()).NotNull(), schema.Column("heartbeat_sequence", schema.BigInt()).NotNull(),
+			schema.Column("status", schema.TextKey(32)).NotNull(), schema.Column("descriptor_json", schema.Text()).NotNull(),
+			schema.Column("capabilities_json", schema.Text()).NotNull(), schema.Column("last_seen_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("node_id"),
+		schema.NewTable(repository.renderer, managementRateLimitTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("user_id", schema.TextKey(191)).NotNull(),
+			schema.Column("endpoint_policy", schema.TextKey(191)).NotNull(), schema.Column("window_started_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("request_count", schema.BigInt()).NotNull(), schema.Column("revision", schema.BigInt()).NotNull(),
+			schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "user_id", "endpoint_policy"),
+		schema.NewTable(repository.renderer, managementSecurityTable).IfNotExists().Columns(
+			schema.Column("event_id", schema.TextKey(64)).NotNull(), schema.Column("tenant_id", schema.TextKey(191)).NotNull(),
+			schema.Column("user_id", schema.TextKey(191)).NotNull(), schema.Column("authorization_revision", schema.TextKey(191)).NotNull(),
+			schema.Column("endpoint_policy", schema.TextKey(191)).NotNull(), schema.Column("method", schema.TextKey(16)).NotNull(),
+			schema.Column("reason", schema.TextKey(191)).NotNull(), schema.Column("origin_digest", schema.TextKey(64)).NotNull(),
+			schema.Column("occurred_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("event_id"),
+	}
+	statements := make([]string, 0, len(tables)+3)
+	for _, table := range tables {
+		statement, _, err := table.Build()
+		if err != nil {
+			return nil, err
+		}
+		statements = append(statements, statement)
+	}
+	indexes := []*schema.IndexBuilder{
+		schema.NewIndex(repository.renderer, "idx_praxis_runtime_owner_user", ownerTable).Columns("tenant_id", "user_id", "execution_profile"),
+		schema.NewIndex(repository.renderer, "idx_praxis_runtime_state", runtimeTable).Columns("tenant_id", "state", "updated_at_ms"),
+		schema.NewIndex(repository.renderer, "idx_praxis_runtime_command_delivery", commandTable).Columns("tenant_id", "status", "created_at_ms", "command_id"),
+		schema.NewIndex(repository.renderer, "idx_praxis_control_node_freshness", nodeTable).Columns("status", "last_seen_at_ms", "node_id"),
+		schema.NewIndex(repository.renderer, "idx_praxis_control_security_time", managementSecurityTable).Columns("occurred_at_ms", "event_id"),
+	}
+	for _, index := range indexes {
+		statement, _, err := repository.profile.ApplyCreateIndex(index).Build()
+		if err != nil {
+			return nil, err
+		}
+		statements = append(statements, statement)
+	}
+	return statements, nil
+}

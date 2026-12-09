@@ -1,0 +1,329 @@
+package runtimecontrol
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
+	protocol "github.com/domainry/praxis-protocol/go/v4"
+)
+
+type NodeHeartbeatCapabilities interface {
+	NodeRegistrationCapabilities
+	ResolveRuntimeAssignmentCapabilities
+	CommitNodeHeartbeat(context.Context, domain.NodeHeartbeatCommit) error
+}
+
+type NodeCommandCapabilities interface {
+	NodeHeartbeatCapabilities
+	ReconcileNodeCommands(context.Context, domain.NodeID, []domain.RuntimeCommandObservation, time.Time) error
+	ListNodeCommands(context.Context, domain.NodeID, uint16) ([]domain.QueuedRuntimeCommand, error)
+	MarkNodeCommandsDelivered(context.Context, domain.NodeID, []string, time.Time) error
+}
+
+type RuntimeConnection struct {
+	TenantID               string
+	UserID                 string
+	ExecutionProfile       string
+	RuntimeID              string
+	NodeID                 string
+	Endpoint               string
+	AccessToken            string
+	AccessExpiresAt        time.Time
+	PrincipalAccessToken   string
+	PrincipalExpiresAt     time.Time
+	ControlToken           string
+	ControlExpiresAt       time.Time
+	FencingRevision        uint64
+	AuthorizationRevision  string
+	SupportsEncryptedRelay bool
+}
+
+func (value RuntimeConnection) String() string {
+	return fmt.Sprintf("RuntimeConnection{tenant_id:%q, user_id:%q, execution_profile:%q, runtime_id:%q, node_id:%q, endpoint:%q, access_token:[redacted], principal_access_token:[redacted], control_token:[redacted], access_expires_at:%s, principal_expires_at:%s, control_expires_at:%s, fencing_revision:%d, authorization_revision:%q, supports_encrypted_relay:%t}",
+		value.TenantID, value.UserID, value.ExecutionProfile, value.RuntimeID, value.NodeID, value.Endpoint, value.AccessExpiresAt.UTC().Format(time.RFC3339),
+		value.PrincipalExpiresAt.UTC().Format(time.RFC3339), value.ControlExpiresAt.UTC().Format(time.RFC3339), value.FencingRevision, value.AuthorizationRevision, value.SupportsEncryptedRelay)
+}
+
+func (value RuntimeConnection) GoString() string { return value.String() }
+
+func (value RuntimeConnection) Format(state fmt.State, _ rune) {
+	_, _ = state.Write([]byte(value.String()))
+}
+
+type RuntimeConnectionPublisher interface {
+	ValidateNodeConnections(domain.NodeID, []RuntimeConnection, time.Time) error
+	ReplaceNodeConnections(domain.NodeID, []RuntimeConnection)
+}
+
+type NodeRelayCommandSource interface {
+	RelayCommands(domain.NodeID, time.Time) ([]protocol.NodeCommand, error)
+}
+
+func ProcessNodeHeartbeat(
+	ctx context.Context,
+	capabilities NodeCommandCapabilities,
+	authority RuntimePrincipalAuthority,
+	connections RuntimeConnectionPublisher,
+	relayCommands NodeRelayCommandSource,
+	request protocol.NodeHeartbeatRequest,
+	now time.Time,
+) (protocol.NodeHeartbeatResponse, error) {
+	if ctx == nil || capabilities == nil || authority == nil || connections == nil || relayCommands == nil || now.IsZero() || !validProtocolNodeStatus(request.Status) ||
+		len(request.ObservedSnapshots) != 0 || !validNodeCapabilities(request.Capabilities) || len(request.ActiveLeases) > 4096 ||
+		len(request.ObservedRuntimes) > 4096 {
+		return protocol.NodeHeartbeatResponse{}, domain.ErrInvalid
+	}
+	registration, err := capabilities.LoadNodeRegistration(ctx, domain.NodeID(request.NodeID))
+	if err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	if err := VerifyNodeHeartbeat(request, registration, now); err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	leases, err := validateHeartbeatLeases(request)
+	if err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	publishedConnections := make([]RuntimeConnection, 0, len(request.ObservedRuntimes))
+	for _, observation := range request.ObservedRuntimes {
+		lease, found := leases[string(observation.Runtime.RuntimeID)]
+		if !found || !validProtocolRuntimeStatus(observation.Runtime.Status) || lease != observation.Runtime.Lease || observation.Runtime.NodeID != request.NodeID ||
+			observation.Runtime.RuntimeOwnerKey != observation.Runtime.Lease.RuntimeOwnerKey || observation.Runtime.Spec.Driver != protocol.RuntimeDriverDocker {
+			return protocol.NodeHeartbeatResponse{}, domain.ErrObservationDrift
+		}
+		input := RuntimePrincipalObservation{
+			RuntimeID: domain.RuntimeID(observation.Runtime.RuntimeID), OwnerKey: domain.OwnerKey(observation.Runtime.RuntimeOwnerKey),
+			NodeID: domain.NodeID(request.NodeID), FencingRevision: observation.Runtime.Lease.FencingToken,
+			Audience: domain.RuntimePrincipalAudience,
+		}
+		if observation.Runtime.Status == protocol.RuntimeReady {
+			if observation.PrincipalAccess == nil || observation.Access == nil || observation.ControlAccess == nil || observation.ControlEndpoint == nil {
+				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
+			}
+			input.AccessToken = observation.PrincipalAccess.DPoPAccessToken
+			input.Audience = observation.PrincipalAccess.Audience
+			assignment, principal, err := ValidateRuntimePrincipalObservation(ctx, capabilities, authority, input, now)
+			if err != nil {
+				return protocol.NodeHeartbeatResponse{}, err
+			}
+			if assignment.Spec.Driver != domain.DriverRemoteDocker || observation.Runtime.Spec.Image.Digest != assignment.Spec.Image.Digest ||
+				!principalAccessMatches(*observation.PrincipalAccess, principal) {
+				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
+			}
+			publishedConnections = append(publishedConnections, RuntimeConnection{
+				TenantID: assignment.Owner.TenantID, UserID: assignment.Owner.UserID, ExecutionProfile: assignment.Owner.ExecutionProfile,
+				RuntimeID: string(assignment.Spec.RuntimeID), NodeID: string(assignment.Spec.NodeID), Endpoint: *observation.ControlEndpoint,
+				AccessToken: observation.Access.Token, AccessExpiresAt: time.UnixMilli(int64(observation.Access.ExpiresAt)).UTC(),
+				PrincipalAccessToken: observation.PrincipalAccess.DPoPAccessToken, PrincipalExpiresAt: principal.ExpiresAt,
+				ControlToken: observation.ControlAccess.Token, ControlExpiresAt: time.UnixMilli(int64(observation.ControlAccess.ExpiresAt)).UTC(),
+				FencingRevision: assignment.Spec.FencingRevision, AuthorizationRevision: principal.AuthorizationRevision,
+				SupportsEncryptedRelay: request.Capabilities.SupportsEncryptedRelay,
+			})
+		} else {
+			if observation.PrincipalAccess != nil || observation.Access != nil || observation.ControlAccess != nil || observation.ControlEndpoint != nil {
+				return protocol.NodeHeartbeatResponse{}, ErrRuntimePrincipalRejected
+			}
+			owner, spec, err := capabilities.ResolveRuntimeAssignment(ctx, input.RuntimeID, input.OwnerKey, input.NodeID, input.FencingRevision)
+			if err != nil || owner.Validate() != nil || spec.Validate() != nil || spec.Driver != domain.DriverRemoteDocker ||
+				observation.Runtime.Spec.Image.Digest != spec.Image.Digest {
+				return protocol.NodeHeartbeatResponse{}, domain.ErrObservationDrift
+			}
+		}
+	}
+	if err := connections.ValidateNodeConnections(domain.NodeID(request.NodeID), publishedConnections, now); err != nil {
+		return protocol.NodeHeartbeatResponse{}, domain.ErrObservationDrift
+	}
+	capabilitiesJSON, err := json.Marshal(request.Capabilities)
+	if err != nil {
+		return protocol.NodeHeartbeatResponse{}, domain.ErrInvalid
+	}
+	commit := domain.NodeHeartbeatCommit{
+		NodeID: domain.NodeID(request.NodeID), ExpectedSequence: registration.HeartbeatSequence, Sequence: request.Sequence,
+		Status: string(request.Status), CapabilitiesJSON: capabilitiesJSON, ObservedAt: now.UTC(),
+	}
+	durableCommands, delivered, err := prepareDurableNodeCommands(ctx, capabilities, authority, request, now)
+	if err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	if err := capabilities.MarkNodeCommandsDelivered(ctx, domain.NodeID(request.NodeID), delivered, now); err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	if err := capabilities.CommitNodeHeartbeat(ctx, commit); err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	connections.ReplaceNodeConnections(domain.NodeID(request.NodeID), publishedConnections)
+	relay, err := relayCommands.RelayCommands(domain.NodeID(request.NodeID), now)
+	if err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	durableCommands = append(durableCommands, relay...)
+	durableCommands = append(durableCommands, renewalCommands(request, now)...)
+	return protocol.NodeHeartbeatResponse{
+		AcknowledgedSequence: request.Sequence, AcknowledgedAt: protocol.UnixMillis(now.UTC().UnixMilli()), Commands: durableCommands,
+	}, nil
+}
+
+func prepareDurableNodeCommands(
+	ctx context.Context,
+	capabilities NodeCommandCapabilities,
+	authority RuntimePrincipalAuthority,
+	request protocol.NodeHeartbeatRequest,
+	now time.Time,
+) ([]protocol.NodeCommand, []string, error) {
+	observations := make([]domain.RuntimeCommandObservation, 0, len(request.ObservedRuntimes))
+	for _, observation := range request.ObservedRuntimes {
+		observations = append(observations, domain.RuntimeCommandObservation{
+			RuntimeID: domain.RuntimeID(observation.Runtime.RuntimeID), FencingRevision: observation.Runtime.Lease.FencingToken,
+			OwnerKey: domain.OwnerKey(observation.Runtime.RuntimeOwnerKey), Status: string(observation.Runtime.Status),
+		})
+	}
+	nodeID := domain.NodeID(request.NodeID)
+	if err := capabilities.ReconcileNodeCommands(ctx, nodeID, observations, now); err != nil {
+		return nil, nil, err
+	}
+	queued, err := capabilities.ListNodeCommands(ctx, nodeID, 32)
+	if err != nil {
+		return nil, nil, err
+	}
+	commands := make([]protocol.NodeCommand, 0, len(queued))
+	delivered := make([]string, 0, len(queued))
+	for _, command := range queued {
+		value, err := buildDurableNodeCommand(ctx, authority, command, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		commands = append(commands, value)
+		delivered = append(delivered, command.CommandID)
+	}
+	return commands, delivered, nil
+}
+
+func buildDurableNodeCommand(
+	ctx context.Context,
+	authority RuntimePrincipalAuthority,
+	command domain.QueuedRuntimeCommand,
+	now time.Time,
+) (protocol.NodeCommand, error) {
+	if command.Validate() != nil {
+		return protocol.NodeCommand{}, domain.ErrInvalid
+	}
+	lease := protocol.RuntimeLease{
+		LeaseID: protocol.LeaseID("lease_" + command.CommandID), RuntimeOwnerKey: protocol.RuntimeOwnerKey(command.Spec.OwnerKey),
+		RuntimeID: protocol.RuntimeID(command.Spec.RuntimeID), NodeID: protocol.NodeID(command.Spec.NodeID), FencingToken: command.Spec.FencingRevision,
+		IssuedAt: protocol.UnixMillis(now.UTC().UnixMilli()), ExpiresAt: protocol.UnixMillis(now.UTC().Add(2 * time.Minute).UnixMilli()),
+	}
+	commandID := protocol.CommandID(command.CommandID)
+	var lifecycle protocol.RuntimeLifecycleCommand
+	switch command.Kind {
+	case domain.CommandCreate:
+		lifecycle = protocol.NewCreateRuntimeCommand(protocol.CreateRuntimeCommand{
+			CommandID: commandID, Lease: lease,
+			Spec: protocol.RuntimeSpec{
+				Driver: protocol.RuntimeDriverDocker,
+				Image:  protocol.OCIImage{Reference: command.Spec.Image.Reference, Digest: command.Spec.Image.Digest},
+				Resources: protocol.RuntimeResources{
+					CPUMillis: uint32(command.Spec.Resources.CPUCount) * 1000, MemoryBytes: uint64(command.Spec.Resources.MemoryBytes),
+					VolumeBytes: uint64(command.Spec.Resources.VolumeBytes), PIDsLimit: command.Spec.Resources.PIDLimit,
+				},
+			},
+		})
+	case domain.CommandStart:
+		credential, err := authority.IssueRuntimeBootstrap(ctx, command.Owner, command.Spec, now)
+		if err != nil {
+			return protocol.NodeCommand{}, err
+		}
+		lifecycle = protocol.NewStartRuntimeCommand(protocol.StartRuntimeCommand{
+			CommandID: commandID, Lease: lease,
+			Identity: protocol.RuntimeIdentityBootstrap{
+				IdentityEndpoint: credential.IdentityEndpoint, BootstrapID: credential.BootstrapID, BootstrapSecret: credential.BootstrapSecret,
+				Audience: credential.Audience, ExecutionProfile: credential.ExecutionProfile,
+				ExpiresAt: protocol.UnixMillis(credential.ExpiresAt.UTC().UnixMilli()),
+			},
+		})
+	case domain.CommandStop:
+		lifecycle = protocol.NewStopRuntimeCommand(protocol.StopRuntimeCommand{
+			CommandID: commandID, Lease: lease, Reason: "control_requested", Sleep: false,
+		})
+	case domain.CommandDelete:
+		lifecycle = protocol.NewDeleteRuntimeCommand(protocol.DeleteRuntimeCommand{CommandID: commandID, Lease: lease})
+	default:
+		return protocol.NodeCommand{}, domain.ErrInvalid
+	}
+	return protocol.NewRuntimeNodeCommand(lifecycle), nil
+}
+
+func renewalCommands(request protocol.NodeHeartbeatRequest, now time.Time) []protocol.NodeCommand {
+	now = now.UTC()
+	commands := make([]protocol.NodeCommand, 0, len(request.ActiveLeases))
+	issuedAt := now.Truncate(30 * time.Second)
+	expiresAt := issuedAt.Add(2 * time.Minute)
+	for _, lease := range request.ActiveLeases {
+		if time.UnixMilli(int64(lease.ExpiresAt)).UTC().After(now.Add(time.Minute)) {
+			continue
+		}
+		digest := sha256.Sum256([]byte("praxis-runtime-lease-renewal-v1\x00" + string(request.NodeID) + "\x00" + string(lease.RuntimeID) + "\x00" +
+			strconv.FormatUint(lease.FencingToken, 10) + "\x00" + strconv.FormatInt(issuedAt.UnixMilli(), 10)))
+		identifier := base64.RawURLEncoding.EncodeToString(digest[:18])
+		renewal := protocol.RuntimeLease{
+			LeaseID: protocol.LeaseID("lease_" + identifier), RuntimeOwnerKey: lease.RuntimeOwnerKey, RuntimeID: lease.RuntimeID,
+			NodeID: request.NodeID, FencingToken: lease.FencingToken, IssuedAt: protocol.UnixMillis(issuedAt.UnixMilli()), ExpiresAt: protocol.UnixMillis(expiresAt.UnixMilli()),
+		}
+		command := protocol.NewRenewRuntimeLeaseCommand(protocol.RenewRuntimeLeaseCommand{
+			CommandID: protocol.CommandID("cmd_" + identifier), Lease: renewal,
+		})
+		commands = append(commands, protocol.NewRuntimeNodeCommand(command))
+	}
+	return commands
+}
+
+func validateHeartbeatLeases(request protocol.NodeHeartbeatRequest) (map[string]protocol.RuntimeLease, error) {
+	leases := make(map[string]protocol.RuntimeLease, len(request.ActiveLeases))
+	for _, lease := range request.ActiveLeases {
+		key := string(lease.RuntimeID)
+		if key == "" || lease.RuntimeOwnerKey == "" || lease.NodeID != request.NodeID || lease.FencingToken == 0 ||
+			lease.LeaseID == "" || int64(lease.IssuedAt) <= 0 || int64(lease.ExpiresAt) <= int64(lease.IssuedAt) || int64(lease.ExpiresAt) <= int64(request.SentAt) {
+			return nil, domain.ErrObservationDrift
+		}
+		if _, duplicate := leases[key]; duplicate {
+			return nil, domain.ErrObservationDrift
+		}
+		leases[key] = lease
+	}
+	if len(leases) != len(request.ObservedRuntimes) {
+		return nil, domain.ErrObservationDrift
+	}
+	return leases, nil
+}
+
+func principalAccessMatches(access protocol.RuntimePrincipalAccess, principal domain.RuntimePrincipal) bool {
+	return access.TenantID == principal.TenantID && access.UserID == principal.UserID &&
+		domain.RuntimeID(access.RuntimeID) == principal.RuntimeID && access.ExecutionProfile == principal.ExecutionProfile &&
+		access.Audience == principal.Audience && access.FencingRevision == principal.FencingRevision &&
+		access.AuthorizationRevision == principal.AuthorizationRevision && access.PublicKeyThumbprint == principal.PublicKeyThumbprint &&
+		int64(access.ExpiresAt) == principal.ExpiresAt.UTC().UnixMilli()
+}
+
+func validProtocolNodeStatus(value protocol.NodeStatus) bool {
+	switch value {
+	case protocol.NodeOnline, protocol.NodeBusy, protocol.NodeSleeping, protocol.NodeOffline:
+		return true
+	default:
+		return false
+	}
+}
+
+func validProtocolRuntimeStatus(value protocol.RuntimeStatus) bool {
+	switch value {
+	case protocol.RuntimeRequested, protocol.RuntimeCreating, protocol.RuntimeStarting, protocol.RuntimeReady,
+		protocol.RuntimeStopping, protocol.RuntimeStopped, protocol.RuntimeFailed, protocol.RuntimeDeleting:
+		return true
+	default:
+		return false
+	}
+}

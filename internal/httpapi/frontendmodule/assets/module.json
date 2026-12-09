@@ -1,0 +1,52 @@
+{
+  "schema": "praxis-console-source-module-v1",
+  "module_key": "praxis-control",
+  "owner_service": "praxis-control",
+  "version": "0.1.0",
+  "shell_contract_version": "praxis-console-shell-v1",
+  "frontend_entry": "/praxis/modules/praxis-control/0.1.0/praxis-control-module.v0.1.0.js",
+  "content_digest_sha256": "331983ffd71a94092d52bcf68ffcb3e36b5c4e815dd34479b0c752ae1e282722",
+  "integrity": "sha256-MxmD/9calAktUrz2j/yz42tcToFd00R5sMdSrh4oJyI=",
+  "routes": [
+    {
+      "path": "/code/resources",
+      "export": "mountPraxisControlResourcesModule",
+      "required_capabilities": [
+        "code.control_resources.read"
+      ]
+    }
+  ],
+  "navigation": [
+    {
+      "group": "development",
+      "key": "control-resources",
+      "route": "/code/resources",
+      "icon": "server",
+      "labels": {
+        "en-US": "Resources",
+        "zh-CN": "资源",
+        "ja-JP": "リソース"
+      },
+      "required_capabilities": [
+        "code.control_resources.read"
+      ]
+    }
+  ],
+  "api_bindings": [
+    {
+      "audience": "praxis-control",
+      "path_prefixes": [
+        "/api/control-management/v1/"
+      ],
+      "methods": [
+        "GET"
+      ]
+    }
+  ],
+  "locales": [
+    "en-US",
+    "zh-CN",
+    "ja-JP"
+  ],
+  "minimum_console_version": "0.1.0"
+}
