@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/domainry/praxis-control/internal/composition/guardclient"
-	protocol "github.com/domainry/praxis-protocol/go/v6"
+	protocol "github.com/domainry/praxis-protocol/go/v7"
 )
 
 const (

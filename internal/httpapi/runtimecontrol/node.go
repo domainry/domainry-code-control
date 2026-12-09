@@ -8,7 +8,7 @@ import (
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v6"
+	protocol "github.com/domainry/praxis-protocol/go/v7"
 )
 
 const (

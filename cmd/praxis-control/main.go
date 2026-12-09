@@ -204,6 +204,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	repositoryResolution, err := runtimehttp.NewRepositoryResolutionHandler(servicePrincipalVerifier, repository)
+	if err != nil {
+		return err
+	}
 	coding := http.NewServeMux()
 	coding.Handle(runtimehttp.CodeBasePath+"/config", workspaceAPI)
 	coding.Handle(runtimehttp.CodeBasePath+"/nodes", workspaceAPI)
@@ -236,6 +240,7 @@ func run() error {
 	root.Handle("GET /live", healthHandler(nil))
 	root.Handle("GET /ready", healthHandler(host.Database().PingContext))
 	root.Handle("POST "+runtimehttp.WorkspaceResolutionPath, workspaceResolution)
+	root.Handle("POST "+runtimehttp.RepositoryResolutionPath, repositoryResolution)
 	root.Handle("/", application)
 	server := &http.Server{
 		Addr:              net.JoinHostPort(environment("PRAXIS_CONTROL_BIND_HOST", "0.0.0.0"), servicePort),

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	identitysdk "github.com/domainry/domainry-identity-sdk"
-	protocol "github.com/domainry/praxis-protocol/go/v6"
+	protocol "github.com/domainry/praxis-protocol/go/v7"
 )
 
 func TestWorkspaceCommandBindsIdempotencyHeaderToCommandID(t *testing.T) {

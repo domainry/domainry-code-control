@@ -12,7 +12,7 @@ import (
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v6"
+	protocol "github.com/domainry/praxis-protocol/go/v7"
 )
 
 var (
@@ -158,7 +158,7 @@ func (application *WorkspaceApplication) create(
 	input protocol.CreateWorkspaceCommand,
 	now time.Time,
 ) (protocol.WorkspaceCommandResult, error) {
-	if input.PreferredNodeID != nil || input.Spec.Repository != nil || input.Spec.RepositoryBindingID != nil || input.Spec.EnvironmentID != nil || input.Spec.BudgetID != nil {
+	if input.PreferredNodeID != nil || input.Spec.RepositoryBindingID != nil || input.Spec.EnvironmentID != nil || input.Spec.BudgetID != nil {
 		return protocol.WorkspaceCommandResult{}, domain.ErrInvalid
 	}
 	workspaceID := domain.WorkspaceID(input.WorkspaceID)
@@ -315,7 +315,7 @@ func (application *WorkspaceApplication) workspace(ctx context.Context, tenantID
 		WorkspaceID: protocol.WorkspaceID(value.WorkspaceID), RuntimeOwnerKey: protocol.RuntimeOwnerKey(value.OwnerKey),
 		Spec: protocol.WorkspaceSpec{
 			DisplayName: value.Spec.DisplayName, CodingAgentProvider: value.Spec.CodingAgentProvider, CodingAgentMode: protocol.CodingAgentMode(value.Spec.CodingAgentMode),
-			RequestedModelID: model, ExecutionProfile: value.Spec.ExecutionProfile, WorkspaceDiskBytes: value.Spec.WorkspaceDiskBytes, Repository: nil,
+			RequestedModelID: model, ExecutionProfile: value.Spec.ExecutionProfile, WorkspaceDiskBytes: value.Spec.WorkspaceDiskBytes,
 		},
 		Status: protocol.WorkspaceStatus(value.State), AssignedNodeID: nodeIDPointer(runtime.NodeID), ActiveRuntimeID: runtimeIDPointer(runtime.RuntimeID),
 		CreatedAt: protocol.UnixMillis(value.CreatedAt.UnixMilli()), UpdatedAt: protocol.UnixMillis(value.UpdatedAt.UnixMilli()),

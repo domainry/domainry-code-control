@@ -24,6 +24,8 @@ const (
 	kubernetesReceiptTable   = "praxis_kubernetes_launch_receipts"
 	managementRateLimitTable = "praxis_control_management_rate_limits"
 	managementSecurityTable  = "praxis_control_management_security_events"
+	gitConnectionTable       = "praxis_git_provider_connections"
+	repositoryBindingTable   = "praxis_repository_bindings"
 	migrationOwner           = "runtime_control"
 	migrationVersion         = 1
 )
@@ -105,6 +107,20 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 			schema.Column("observed_status", schema.TextKey(32)).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
 			schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("tenant_id", "user_id", "command_id"),
+		schema.NewTable(repository.renderer, gitConnectionTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("connection_id", schema.TextKey(191)).NotNull(),
+			schema.Column("provider", schema.TextKey(32)).NotNull(), schema.Column("upstream_origin", schema.TextKey(1024)).NotNull(),
+			schema.Column("credential_secret_id", schema.TextKey(191)).NotNull(), schema.Column("credential_grant_id", schema.TextKey(191)).NotNull(),
+			schema.Column("revision", schema.TextKey(71)).NotNull(), schema.Column("active", schema.Boolean()).NotNull(),
+			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "connection_id").Unique("tenant_id", "connection_id", "revision"),
+		schema.NewTable(repository.renderer, repositoryBindingTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("repository_binding_id", schema.TextKey(191)).NotNull(),
+			schema.Column("connection_id", schema.TextKey(191)).NotNull(), schema.Column("repository_path", schema.TextKey(512)).NotNull(),
+			schema.Column("default_branch", schema.TextKey(255)).NotNull(), schema.Column("access", schema.TextKey(32)).NotNull(),
+			schema.Column("revision", schema.TextKey(71)).NotNull(), schema.Column("active", schema.Boolean()).NotNull(),
+			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "repository_binding_id").Unique("tenant_id", "connection_id", "repository_path"),
 		schema.NewTable(repository.renderer, commandTable).IfNotExists().Columns(
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("command_id", schema.TextKey(191)).NotNull(),
 			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
@@ -167,6 +183,7 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 		schema.NewIndex(repository.renderer, "idx_praxis_runtime_state", runtimeTable).Columns("tenant_id", "state", "updated_at_ms"),
 		schema.NewIndex(repository.renderer, "idx_praxis_workspace_reconcile", workspaceTable).Columns("desired_state", "state", "updated_at_ms", "workspace_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_workspace_owner", workspaceTable).Columns("tenant_id", "owner_key", "workspace_id"),
+		schema.NewIndex(repository.renderer, "idx_praxis_repository_connection", repositoryBindingTable).Columns("tenant_id", "connection_id", "active"),
 		schema.NewIndex(repository.renderer, "idx_praxis_runtime_command_delivery", commandTable).Columns("tenant_id", "status", "created_at_ms", "command_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_control_node_freshness", nodeTable).Columns("status", "last_seen_at_ms", "node_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_launch_receipt_node", launchReceiptTable).Columns("node_id", "observed_at_ms", "runtime_id"),

@@ -9,7 +9,7 @@ import (
 
 	"github.com/domainry/domainry-orm/query"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v6"
+	protocol "github.com/domainry/praxis-protocol/go/v7"
 )
 
 const nodeFreshness = 30 * time.Second
