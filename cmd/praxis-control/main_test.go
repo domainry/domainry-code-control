@@ -50,6 +50,21 @@ func TestHealthHandlerUsesStableLowSensitivityResponses(t *testing.T) {
 	}
 }
 
+func TestControlTLSIsRequiredOutsideDevelopment(t *testing.T) {
+	t.Setenv("PRAXIS_CONTROL_TLS_CERT_FILE", "")
+	t.Setenv("PRAXIS_CONTROL_TLS_KEY_FILE", "")
+	if config, err := controlTLSConfig(true); err != nil || config != nil {
+		t.Fatalf("development TLS config=%v err=%v", config, err)
+	}
+	if _, err := controlTLSConfig(false); err == nil {
+		t.Fatal("production accepted a plaintext Control listener")
+	}
+	t.Setenv("PRAXIS_CONTROL_TLS_CERT_FILE", "/run/secrets/praxis-control/tls.crt")
+	if _, err := controlTLSConfig(false); err == nil {
+		t.Fatal("production accepted incomplete TLS material")
+	}
+}
+
 func TestProductionContainerUsesOnlyGoControlEntryPoint(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {

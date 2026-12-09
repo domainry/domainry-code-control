@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net"
@@ -58,6 +59,10 @@ func run() error {
 		return err
 	}
 	identityConfig, err := identityclient.ConfigFromEnvironment()
+	if err != nil {
+		return err
+	}
+	transportTLS, err := controlTLSConfig(identityConfig.Development)
 	if err != nil {
 		return err
 	}
@@ -296,6 +301,7 @@ func run() error {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    32 << 10,
+		TLSConfig:         transportTLS,
 	}
 
 	shutdownContext, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -312,11 +318,48 @@ func run() error {
 		_ = server.Shutdown(context)
 	}()
 
-	slog.Info("praxis-control listening", "address", server.Addr)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	slog.Info("praxis-control listening", "address", server.Addr, "tls", transportTLS != nil)
+	var serveErr error
+	if transportTLS == nil {
+		serveErr = server.ListenAndServe()
+	} else {
+		serveErr = server.ListenAndServeTLS("", "")
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
 	}
 	return nil
+}
+
+func controlTLSConfig(development bool) (*tls.Config, error) {
+	certificateFile := strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_TLS_CERT_FILE"))
+	privateKeyFile := strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_TLS_KEY_FILE"))
+	if certificateFile == "" && privateKeyFile == "" {
+		if development {
+			return nil, nil
+		}
+		return nil, errors.New("PRAXIS_CONTROL_TLS_CERT_FILE and PRAXIS_CONTROL_TLS_KEY_FILE are required")
+	}
+	if certificateFile == "" || privateKeyFile == "" || !filepath.IsAbs(certificateFile) || !filepath.IsAbs(privateKeyFile) {
+		return nil, errors.New("Control TLS certificate and private key paths must both be absolute")
+	}
+	for path, private := range map[string]bool{certificateFile: false, privateKeyFile: true} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("Control TLS material is unsafe")
+		}
+		if private && info.Mode().Perm()&0o007 != 0 {
+			return nil, errors.New("Control TLS private key is accessible to another account")
+		}
+	}
+	certificate, err := tls.LoadX509KeyPair(certificateFile, privateKeyFile)
+	if err != nil {
+		return nil, errors.New("Control TLS certificate and private key are invalid")
+	}
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{certificate},
+	}, nil
 }
 
 func reconcileIdleRuntimes(ctx context.Context, reconciler *runtimehandlers.RuntimeIdleReconciler) {
