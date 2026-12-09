@@ -6,7 +6,7 @@ require (
 	github.com/domainry/domainry-identity-sdk v0.1.58
 	github.com/domainry/domainry-orm v0.1.37
 	github.com/domainry/praxis-identity v0.0.0-20261209150629-937f811d7882
-	github.com/domainry/praxis-protocol/go/v9 v9.1.0
+	github.com/domainry/praxis-protocol/go/v9 v9.2.0
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/jackc/pgx/v5 v5.10.0
 	k8s.io/api v0.37.3

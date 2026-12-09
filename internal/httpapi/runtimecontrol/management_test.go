@@ -35,7 +35,7 @@ func TestManagementPoliciesUsePublishedSecurityContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, policy := range policies[2:] {
-		if !policy.Assurance.ReauthorizationRequired || policy.Idempotency != protocol.ManagementIdempotencyRequired {
+		if !policy.Assurance.ReauthorizationRequired || policy.Idempotency != protocol.ManagementIdempotencyRequired || !policy.CORS.RequireOrigin {
 			t.Fatalf("mutation policy is incomplete: %+v", policy)
 		}
 	}
@@ -55,6 +55,7 @@ func TestManagementMutationRequiresOnlineReauthorization(t *testing.T) {
 		`{"connection_id":"connection-a","provider":"public","upstream_origin":"https://github.com","credential_secret_id":"","credential_grant_id":"","active":true}`,
 	))
 	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Origin", "https://console.example.com")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "connection-create-a")
 	response := httptest.NewRecorder()
@@ -128,7 +129,7 @@ func TestManagementRejectsDuplicateBearerCookieAndUntrustedOrigin(t *testing.T) 
 	request.Header.Set("Cookie", "session=ambient")
 	response = httptest.NewRecorder()
 	application.handler.ServeHTTP(response, request)
-	if response.Code != http.StatusBadRequest {
+	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("cookie status=%d", response.Code)
 	}
 
@@ -171,6 +172,7 @@ func TestManagementCreatesTenantConnectionWithoutReturningCredentialReferences(t
 	body := `{"connection_id":"connection-a","provider":"github","upstream_origin":"https://github.com","credential_secret_id":"secret-a","credential_grant_id":"grant-a","active":true}`
 	request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/git-connections", strings.NewReader(body))
 	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Origin", "https://console.example.com")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "connection-create-a")
 	response := httptest.NewRecorder()
@@ -193,6 +195,7 @@ func TestManagementRejectsSelfDeclaredTenantAndDuplicateJSONBeforeMutation(t *te
 			application := newManagementMutationTestApplication(t, PermissionRepositoryConnectionManage)
 			request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/git-connections", strings.NewReader(body))
 			request.Header.Set("Authorization", "Bearer human-access-token")
+			request.Header.Set("Origin", "https://console.example.com")
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Idempotency-Key", "connection-create-a")
 			response := httptest.NewRecorder()
@@ -219,6 +222,7 @@ func TestManagementSnapshotUsesPrincipalTenantAndExactIdempotencyKey(t *testing.
 		`{"command_id":"command-a","runtime_id":"runtime-a","snapshot_id":"snapshot-a"}`,
 	))
 	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Origin", "https://console.example.com")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "command-b")
 	response := httptest.NewRecorder()
@@ -231,6 +235,7 @@ func TestManagementSnapshotUsesPrincipalTenantAndExactIdempotencyKey(t *testing.
 		`{"tenant_id":"tenant-b","command_id":"command-a","runtime_id":"runtime-a","snapshot_id":"snapshot-a"}`,
 	))
 	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Origin", "https://console.example.com")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "command-a")
 	response = httptest.NewRecorder()
@@ -243,12 +248,44 @@ func TestManagementSnapshotUsesPrincipalTenantAndExactIdempotencyKey(t *testing.
 		`{"command_id":"command-a","runtime_id":"runtime-a","snapshot_id":"snapshot-a"}`,
 	))
 	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Origin", "https://console.example.com")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "command-a")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusAccepted || snapshots.calls != 1 || snapshots.tenantID != "tenant-a" {
 		t.Fatalf("valid snapshot status=%d calls=%d tenant=%q body=%s", response.Code, snapshots.calls, snapshots.tenantID, response.Body.String())
+	}
+}
+
+func TestManagementMutationRequiresOriginBeforeAuthentication(t *testing.T) {
+	application := newManagementMutationTestApplication(t, PermissionRepositoryConnectionManage)
+	request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/git-connections", strings.NewReader(
+		`{"connection_id":"connection-a","provider":"public","upstream_origin":"https://github.com","credential_secret_id":"","credential_grant_id":"","active":true}`,
+	))
+	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "connection-create-a")
+	response := httptest.NewRecorder()
+	application.handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || application.authenticator.calls != 0 || application.queries.connectionCalls != 0 {
+		t.Fatalf("status=%d authentication=%d mutations=%d", response.Code, application.authenticator.calls, application.queries.connectionCalls)
+	}
+}
+
+func TestManagementRejectsPlainTextMarkupBeforeMutation(t *testing.T) {
+	application := newManagementMutationTestApplication(t, PermissionRepositoryBindingManage)
+	request := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/repository-bindings", strings.NewReader(
+		`{"repository_binding_id":"binding-a","connection_id":"connection-a","repository_path":"<script>alert(1)</script>","default_branch":"main","access":"read_only","active":true}`,
+	))
+	request.Header.Set("Authorization", "Bearer human-access-token")
+	request.Header.Set("Origin", "https://console.example.com")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "binding-create-a")
+	response := httptest.NewRecorder()
+	application.handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || application.queries.bindingCalls != 0 {
+		t.Fatalf("status=%d mutations=%d", response.Code, application.queries.bindingCalls)
 	}
 }
 
@@ -368,6 +405,7 @@ type managementQueriesStub struct {
 	connection         domain.GitProviderConnection
 	connectionMutation handlers.RepositoryMutation
 	connectionCalls    int
+	bindingCalls       int
 }
 
 type snapshotApplicationStub struct {
@@ -404,6 +442,7 @@ func (stub *managementQueriesStub) CreateRepositoryBinding(
 	value domain.RepositoryBinding,
 	_ handlers.RepositoryMutation,
 ) (domain.RepositoryBinding, bool, error) {
+	stub.bindingCalls++
 	return value, false, nil
 }
 
