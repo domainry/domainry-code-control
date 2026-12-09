@@ -8,10 +8,23 @@ import (
 
 const permissionSourceOwner = "service:praxis-control"
 
+const (
+	PermissionRuntimeExecute     = "code.runtime.execute"
+	PermissionGitRepositoryProxy = "git_repository.proxy"
+)
+
 func PermissionSourceOwner() string { return permissionSourceOwner }
 
 func PermissionDefinitions() []identitysdk.PermissionDefinition {
 	return []identitysdk.PermissionDefinition{
+		permissionDefinition(
+			PermissionRuntimeExecute, "Execute coding runtimes", "Run coding work only for the current user",
+			"执行编程运行时", "仅为当前用户运行编程任务", "コーディングランタイムを実行", "現在のユーザーに限定してコーディング処理を実行します",
+		),
+		permissionDefinition(
+			PermissionGitRepositoryProxy, "Use bound Git repositories", "Fetch or push only repositories bound to the current user's workspace",
+			"使用已绑定的 Git 仓库", "仅拉取或推送绑定到当前用户工作区的仓库", "バインド済み Git リポジトリを使用", "現在のユーザーのワークスペースにバインドされたリポジトリのみ取得またはプッシュします",
+		),
 		permissionDefinition(
 			PermissionControlResourceRead, "View Control resources", "View runtimes and workspaces owned by the current tenant",
 			"查看控制资源", "查看当前租户拥有的运行时和工作区", "制御リソースを表示", "現在のテナントが所有するランタイムとワークスペースを表示します",
