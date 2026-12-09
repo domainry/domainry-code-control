@@ -19,10 +19,14 @@ const WorkspaceResolutionPath = "/api/control-service/v1/runtime-workspaces/reso
 
 const (
 	workspaceResolutionAudience = "praxis-control"
-	workspaceResolutionCaller   = "praxis-llm-gateway"
 	workspaceResolutionLimit    = int64(4 << 10)
 	maximumServiceTokenLifetime = 5*time.Minute + 30*time.Second
 )
+
+var workspaceResolutionCallers = map[string]struct{}{
+	"praxis-llm-gateway": {},
+	"praxis-secret":      {},
+}
 
 var workspaceResolutionGrant = serviceidentity.Grant{Resource: "runtime_workspace", Action: "resolve"}
 
@@ -88,8 +92,9 @@ func (handler *workspaceResolutionHandler) ServeHTTP(response http.ResponseWrite
 	}
 	now := handler.now().UTC()
 	principal, err := handler.verifier.Verify(token, workspaceResolutionAudience, workspaceResolutionGrant, now)
-	if err != nil || principal.Assurance != serviceidentity.WorkloadKeyAssurance ||
-		principal.Subject != "service:"+workspaceResolutionCaller || principal.ApplicationKey != workspaceResolutionCaller ||
+	_, callerAllowed := workspaceResolutionCallers[principal.ApplicationKey]
+	if err != nil || !callerAllowed || principal.Assurance != serviceidentity.WorkloadKeyAssurance ||
+		principal.Subject != "service:"+principal.ApplicationKey ||
 		principal.Audience != workspaceResolutionAudience || principal.TenantID == "" ||
 		principal.AuthorizationRevision == "" || len(principal.Grants) != 1 ||
 		principal.Grants[0] != workspaceResolutionGrant || principal.ExpiresAt.After(now.Add(maximumServiceTokenLifetime)) {

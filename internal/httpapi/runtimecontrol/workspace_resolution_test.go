@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/domainry/praxis-identity/serviceidentity"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
+	"github.com/domainry/praxis-identity/serviceidentity"
 )
 
 var workspaceResolutionTestNow = time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
@@ -61,6 +61,18 @@ func TestWorkspaceResolutionUsesServicePrincipalTenantAndReadyBinding(t *testing
 	}
 }
 
+func TestWorkspaceResolutionAllowsSecretBrokerToRecheckBinding(t *testing.T) {
+	repository := &workspaceResolutionRepositoryStub{resolved: handlers.ConversationRuntime{
+		TenantID: "tenant-a", UserID: "user-a", RuntimeID: "runtime-a", WorkspaceID: "workspace-a",
+	}}
+	handler := workspaceResolutionTestHandlerForApplication(t, repository, "praxis-secret")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, workspaceResolutionRequestFor(`{"user_id":"user-a","runtime_id":"runtime-a","workspace_id":"workspace-a"}`))
+	if response.Code != http.StatusOK || repository.calls != 1 {
+		t.Fatalf("status=%d calls=%d body=%s", response.Code, repository.calls, response.Body.String())
+	}
+}
+
 func TestWorkspaceResolutionRejectsCallerAuthoredTenantBeforeRepository(t *testing.T) {
 	repository := &workspaceResolutionRepositoryStub{}
 	handler := workspaceResolutionTestHandler(t, repository)
@@ -91,10 +103,18 @@ func TestWorkspaceResolutionRejectsRuntimeOutsideWorkspaceBinding(t *testing.T) 
 }
 
 func workspaceResolutionTestHandler(t *testing.T, repository *workspaceResolutionRepositoryStub) http.Handler {
+	return workspaceResolutionTestHandlerForApplication(t, repository, "praxis-llm-gateway")
+}
+
+func workspaceResolutionTestHandlerForApplication(
+	t *testing.T,
+	repository *workspaceResolutionRepositoryStub,
+	applicationKey string,
+) http.Handler {
 	t.Helper()
 	principal := serviceidentity.Principal{
-		Subject: "service:praxis-llm-gateway", Audience: workspaceResolutionAudience,
-		TenantID: "tenant-a", ApplicationKey: workspaceResolutionCaller, WorkloadKeyID: "gateway-key",
+		Subject: "service:" + applicationKey, Audience: workspaceResolutionAudience,
+		TenantID: "tenant-a", ApplicationKey: applicationKey, WorkloadKeyID: "workload-key",
 		AuthorizationRevision: "revision-a", Grants: []serviceidentity.Grant{workspaceResolutionGrant},
 		Assurance: serviceidentity.WorkloadKeyAssurance, IssuedAt: workspaceResolutionTestNow.Add(-time.Minute),
 		ExpiresAt: workspaceResolutionTestNow.Add(time.Minute),
