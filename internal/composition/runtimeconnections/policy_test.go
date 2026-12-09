@@ -58,6 +58,12 @@ func TestKubernetesRegistryPublishesExpiringCapabilityNotRootSecret(t *testing.T
 		NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
 		State: domain.StateReady, Endpoint: "http://prx-runtime-0123456789abcdef0123456789abcdef.praxis-runtimes.svc:3000", ObservedAt: now,
 	}
+	observation.KubernetesLaunchReceipt = &domain.KubernetesLaunchReceipt{
+		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, ImageDigest: spec.Image.Digest,
+		SecurityProfileRevision: spec.SecurityProfileRevision, NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
+		PodUID: "pod-uid", PersistentVolumeClaimUID: "pvc-uid", ServiceUID: "service-uid", NetworkPolicyUID: "network-policy-uid",
+		LaunchedAt: now.Add(-time.Second), ObservedAt: now,
+	}
 	owner := domain.Owner{TenantID: spec.TenantID, UserID: "user-a", ExecutionProfile: "standard"}
 	if err := registry.RegisterKubernetesRuntime(owner, spec, observation, secret, now); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@ type RuntimeDriver interface {
 	Provision(context.Context, ProvisionRequest) (domain.Observation, error)
 	Stop(context.Context, domain.Identity) (domain.Observation, error)
 	Remove(context.Context, domain.Identity) error
-	Inspect(context.Context, domain.Identity) (domain.Observation, error)
+	Inspect(context.Context, domain.RuntimeSpec) (domain.Observation, error)
 }
 
 type RuntimeBootstrap interface {

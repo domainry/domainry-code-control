@@ -41,7 +41,7 @@ func TestBaselineSchemaBuildsForEverySupportedDialect(t *testing.T) {
 				t.Fatal(err)
 			}
 			joined := strings.ToLower(strings.Join(statements, "\n"))
-			for _, required := range []string{ownerTable, runtimeTable, workspaceTable, commandTable, launchReceiptTable, "tenant_id", "owner_key", "fencing_revision", "security_profile_revision", "network_policy_revision", "workload_id", "volume_id", "network_id", "launched_at_ms"} {
+			for _, required := range []string{ownerTable, runtimeTable, workspaceTable, commandTable, launchReceiptTable, kubernetesReceiptTable, "tenant_id", "owner_key", "fencing_revision", "security_profile_revision", "network_policy_revision", "workload_id", "volume_id", "network_id", "pod_uid", "persistent_volume_claim_uid", "service_uid", "network_policy_uid", "launched_at_ms"} {
 				if !strings.Contains(joined, required) {
 					t.Fatalf("schema does not contain %q", required)
 				}

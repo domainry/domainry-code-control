@@ -153,7 +153,7 @@ func (value *fakeDriver) Remove(context.Context, domain.Identity) error {
 	return nil
 }
 
-func (value *fakeDriver) Inspect(context.Context, domain.Identity) (domain.Observation, error) {
+func (value *fakeDriver) Inspect(context.Context, domain.RuntimeSpec) (domain.Observation, error) {
 	value.inspectCalls++
 	return value.inspection, value.inspectError
 }
@@ -174,10 +174,18 @@ func handlerSpec() domain.RuntimeSpec {
 }
 
 func handlerObservation(spec domain.RuntimeSpec) domain.Observation {
-	return domain.Observation{
+	observedAt := time.Now().UTC()
+	value := domain.Observation{
 		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, Driver: spec.Driver,
 		ImageDigest: spec.Image.Digest, SecurityProfileRevision: spec.SecurityProfileRevision,
 		NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
-		State: domain.StateReady, Endpoint: "https://runtime.internal", ObservedAt: time.Now().UTC(),
+		State: domain.StateReady, Endpoint: "https://runtime.internal", ObservedAt: observedAt,
 	}
+	value.KubernetesLaunchReceipt = &domain.KubernetesLaunchReceipt{
+		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, ImageDigest: spec.Image.Digest,
+		SecurityProfileRevision: spec.SecurityProfileRevision, NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
+		PodUID: "pod-uid", PersistentVolumeClaimUID: "pvc-uid", ServiceUID: "service-uid", NetworkPolicyUID: "network-policy-uid",
+		LaunchedAt: observedAt.Add(-time.Second), ObservedAt: observedAt,
+	}
+	return value
 }

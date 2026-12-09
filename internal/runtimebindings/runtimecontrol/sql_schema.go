@@ -21,6 +21,7 @@ const (
 	commandTable             = "praxis_runtime_commands"
 	nodeTable                = "praxis_control_nodes"
 	launchReceiptTable       = "praxis_runtime_launch_receipts"
+	kubernetesReceiptTable   = "praxis_kubernetes_launch_receipts"
 	managementRateLimitTable = "praxis_control_management_rate_limits"
 	managementSecurityTable  = "praxis_control_management_security_events"
 	migrationOwner           = "runtime_control"
@@ -130,6 +131,15 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 			schema.Column("volume_id", schema.TextKey(191)).NotNull(), schema.Column("network_id", schema.TextKey(191)).NotNull(),
 			schema.Column("launched_at_ms", schema.BigInt()).NotNull(), schema.Column("observed_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("tenant_id", "runtime_id").Unique("node_id", "workload_id").Unique("node_id", "volume_id").Unique("node_id", "network_id"),
+		schema.NewTable(repository.renderer, kubernetesReceiptTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("runtime_id", schema.TextKey(191)).NotNull(),
+			schema.Column("owner_key", schema.TextKey(191)).NotNull(), schema.Column("driver", schema.TextKey(32)).NotNull(),
+			schema.Column("image_digest", schema.TextKey(71)).NotNull(), schema.Column("security_profile_revision", schema.TextKey(191)).NotNull(),
+			schema.Column("network_policy_revision", schema.TextKey(191)).NotNull(), schema.Column("fencing_revision", schema.BigInt()).NotNull(),
+			schema.Column("pod_uid", schema.TextKey(191)).NotNull(), schema.Column("persistent_volume_claim_uid", schema.TextKey(191)).NotNull(),
+			schema.Column("service_uid", schema.TextKey(191)).NotNull(), schema.Column("network_policy_uid", schema.TextKey(191)).NotNull(),
+			schema.Column("launched_at_ms", schema.BigInt()).NotNull(), schema.Column("observed_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "runtime_id").Unique("pod_uid").Unique("persistent_volume_claim_uid").Unique("service_uid").Unique("network_policy_uid"),
 		schema.NewTable(repository.renderer, managementRateLimitTable).IfNotExists().Columns(
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("user_id", schema.TextKey(191)).NotNull(),
 			schema.Column("endpoint_policy", schema.TextKey(191)).NotNull(), schema.Column("window_started_at_ms", schema.BigInt()).NotNull(),
@@ -160,6 +170,7 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 		schema.NewIndex(repository.renderer, "idx_praxis_runtime_command_delivery", commandTable).Columns("tenant_id", "status", "created_at_ms", "command_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_control_node_freshness", nodeTable).Columns("status", "last_seen_at_ms", "node_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_launch_receipt_node", launchReceiptTable).Columns("node_id", "observed_at_ms", "runtime_id"),
+		schema.NewIndex(repository.renderer, "idx_praxis_kubernetes_receipt_time", kubernetesReceiptTable).Columns("tenant_id", "observed_at_ms", "runtime_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_control_security_time", managementSecurityTable).Columns("occurred_at_ms", "event_id"),
 	}
 	for _, index := range indexes {

@@ -221,6 +221,7 @@ type Observation struct {
 	State                   RuntimeState
 	Endpoint                string
 	ObservedAt              time.Time
+	KubernetesLaunchReceipt *KubernetesLaunchReceipt
 }
 
 func (value Observation) Validate() error {
@@ -238,6 +239,13 @@ func (value Observation) Validate() error {
 		return ErrInvalid
 	}
 	if value.State == StateReady && value.Endpoint == "" {
+		return ErrInvalid
+	}
+	if value.Driver == DriverKubernetes && value.State == StateReady {
+		if value.KubernetesLaunchReceipt == nil || !value.KubernetesLaunchReceipt.Matches(value) {
+			return ErrInvalid
+		}
+	} else if value.KubernetesLaunchReceipt != nil {
 		return ErrInvalid
 	}
 	return Image{Reference: "observation", Digest: value.ImageDigest}.Validate()

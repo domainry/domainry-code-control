@@ -40,7 +40,7 @@ func EnsureRuntime(
 		return domain.Observation{}, domain.ErrInvalid
 	}
 
-	observation, err := driver.Inspect(ctx, desired.Identity())
+	observation, err := driver.Inspect(ctx, desired)
 	if err == nil && (observation.State == domain.StateFailed || observation.State == domain.StateStopped) {
 		if removeErr := driver.Remove(ctx, desired.Identity()); removeErr != nil && !errors.Is(removeErr, ErrRuntimeNotFound) {
 			_ = persistence.RecordProvisionFailure(ctx, desired.Identity())

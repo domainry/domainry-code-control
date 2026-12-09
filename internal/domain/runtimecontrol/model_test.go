@@ -62,6 +62,29 @@ func TestRuntimeSpecRejectsDriftedDriverObservation(t *testing.T) {
 	}
 }
 
+func TestKubernetesReadyObservationRequiresExactLaunchReceipt(t *testing.T) {
+	valid := validObservation(validSpec())
+	if valid.Validate() != nil {
+		t.Fatal("valid Kubernetes Launch Receipt was rejected")
+	}
+	missing := valid
+	missing.KubernetesLaunchReceipt = nil
+	if missing.Validate() == nil {
+		t.Fatal("ready Kubernetes observation without a Launch Receipt was accepted")
+	}
+	drifted := valid
+	receipt := *valid.KubernetesLaunchReceipt
+	receipt.PersistentVolumeClaimUID = "pvc-other"
+	drifted.KubernetesLaunchReceipt = &receipt
+	if drifted.Validate() != nil {
+		t.Fatal("opaque API Server resource identifiers should remain valid when internally consistent")
+	}
+	receipt.ImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if drifted.Validate() == nil {
+		t.Fatal("Launch Receipt detached from its Runtime observation was accepted")
+	}
+}
+
 func validSpec() RuntimeSpec {
 	return RuntimeSpec{
 		TenantID: "tenant-a", RuntimeID: "runtime-a", OwnerKey: "owner-a", Driver: DriverKubernetes,
@@ -72,10 +95,18 @@ func validSpec() RuntimeSpec {
 }
 
 func validObservation(spec RuntimeSpec) Observation {
-	return Observation{
+	observedAt := time.Now().UTC()
+	value := Observation{
 		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, Driver: spec.Driver,
 		NodeID: spec.NodeID, ImageDigest: spec.Image.Digest, SecurityProfileRevision: spec.SecurityProfileRevision,
 		NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
-		State: StateReady, Endpoint: "https://runtime.internal", ObservedAt: time.Now().UTC(),
+		State: StateReady, Endpoint: "https://runtime.internal", ObservedAt: observedAt,
 	}
+	value.KubernetesLaunchReceipt = &KubernetesLaunchReceipt{
+		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, ImageDigest: spec.Image.Digest,
+		SecurityProfileRevision: spec.SecurityProfileRevision, NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
+		PodUID: "pod-uid", PersistentVolumeClaimUID: "pvc-uid", ServiceUID: "service-uid", NetworkPolicyUID: "network-policy-uid",
+		LaunchedAt: observedAt.Add(-time.Second), ObservedAt: observedAt,
+	}
+	return value
 }

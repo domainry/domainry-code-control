@@ -75,14 +75,28 @@ func TestSQLiteObservationCannotCrossTenantOrFencingBoundary(t *testing.T) {
 	if err := repository.RecordObservation(t.Context(), valid); err != nil {
 		t.Fatal(err)
 	}
+	var podUID, volumeUID, serviceUID, networkPolicyUID string
+	err = repository.database.QueryRowContext(t.Context(), "SELECT pod_uid, persistent_volume_claim_uid, service_uid, network_policy_uid FROM praxis_kubernetes_launch_receipts WHERE tenant_id = ? AND runtime_id = ?", spec.TenantID, string(spec.RuntimeID)).Scan(
+		&podUID, &volumeUID, &serviceUID, &networkPolicyUID,
+	)
+	if err != nil || podUID != valid.KubernetesLaunchReceipt.PodUID || volumeUID != valid.KubernetesLaunchReceipt.PersistentVolumeClaimUID ||
+		serviceUID != valid.KubernetesLaunchReceipt.ServiceUID || networkPolicyUID != valid.KubernetesLaunchReceipt.NetworkPolicyUID {
+		t.Fatalf("Kubernetes Launch Receipt was not persisted exactly: pod=%q volume=%q service=%q network=%q err=%v", podUID, volumeUID, serviceUID, networkPolicyUID, err)
+	}
 
 	crossTenant := valid
 	crossTenant.TenantID = "tenant-b"
+	crossTenantReceipt := *valid.KubernetesLaunchReceipt
+	crossTenantReceipt.TenantID = "tenant-b"
+	crossTenant.KubernetesLaunchReceipt = &crossTenantReceipt
 	if err := repository.RecordObservation(t.Context(), crossTenant); !errors.Is(err, domain.ErrObservationDrift) {
 		t.Fatalf("cross-tenant observation returned %v", err)
 	}
 	stale := valid
 	stale.FencingRevision++
+	staleReceipt := *valid.KubernetesLaunchReceipt
+	staleReceipt.FencingRevision++
+	stale.KubernetesLaunchReceipt = &staleReceipt
 	if err := repository.RecordObservation(t.Context(), stale); !errors.Is(err, domain.ErrObservationDrift) {
 		t.Fatalf("stale observation returned %v", err)
 	}
@@ -90,6 +104,13 @@ func TestSQLiteObservationCannotCrossTenantOrFencingBoundary(t *testing.T) {
 	wrongIdentity.TenantID = "tenant-b"
 	if err := repository.RecordProvisionFailure(t.Context(), wrongIdentity); !errors.Is(err, domain.ErrObservationDrift) {
 		t.Fatalf("cross-tenant failure update returned %v", err)
+	}
+	if err := repository.RecordProvisionFailure(t.Context(), spec.Identity()); err != nil {
+		t.Fatal(err)
+	}
+	var receiptCount int
+	if err := repository.database.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM praxis_kubernetes_launch_receipts WHERE tenant_id = ? AND runtime_id = ?", spec.TenantID, string(spec.RuntimeID)).Scan(&receiptCount); err != nil || receiptCount != 0 {
+		t.Fatalf("failed Runtime retained a stale Kubernetes Launch Receipt: count=%d err=%v", receiptCount, err)
 	}
 }
 
@@ -290,9 +311,18 @@ func integrationSpec(tenantID, runtimeID, ownerKey string) domain.RuntimeSpec {
 }
 
 func integrationObservation(spec domain.RuntimeSpec) domain.Observation {
-	return domain.Observation{
+	observedAt := time.Now().UTC()
+	value := domain.Observation{
 		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, Driver: spec.Driver, NodeID: spec.NodeID,
 		ImageDigest: spec.Image.Digest, SecurityProfileRevision: spec.SecurityProfileRevision, NetworkPolicyRevision: spec.NetworkPolicyRevision,
-		FencingRevision: spec.FencingRevision, State: domain.StateReady, Endpoint: "https://runtime.internal", ObservedAt: time.Now().UTC(),
+		FencingRevision: spec.FencingRevision, State: domain.StateReady, Endpoint: "https://runtime.internal", ObservedAt: observedAt,
 	}
+	value.KubernetesLaunchReceipt = &domain.KubernetesLaunchReceipt{
+		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, ImageDigest: spec.Image.Digest,
+		SecurityProfileRevision: spec.SecurityProfileRevision, NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
+		PodUID: "pod-" + spec.TenantID + "-" + string(spec.RuntimeID), PersistentVolumeClaimUID: "pvc-" + spec.TenantID + "-" + string(spec.OwnerKey),
+		ServiceUID: "service-" + spec.TenantID + "-" + string(spec.RuntimeID), NetworkPolicyUID: "network-" + spec.TenantID + "-" + string(spec.RuntimeID),
+		LaunchedAt: observedAt.Add(-time.Second), ObservedAt: observedAt,
+	}
+	return value
 }

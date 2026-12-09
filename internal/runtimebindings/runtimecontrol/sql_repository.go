@@ -104,15 +104,24 @@ func (repository *SQLRepository) Reserve(ctx context.Context, owner domain.Owner
 	return proposed, nil
 }
 
-func (repository *SQLRepository) RecordObservation(ctx context.Context, observation domain.Observation) error {
+func (repository *SQLRepository) RecordObservation(ctx context.Context, observation domain.Observation) (returnedErr error) {
 	if repository == nil || ctx == nil || observation.Validate() != nil {
 		return domain.ErrInvalid
 	}
+	transaction, err := repository.profile.BeginWrite(ctx, repository.database)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if returnedErr != nil {
+			_ = transaction.Rollback(ctx)
+		}
+	}()
 	statement, arguments, err := buildObservationUpdate(repository.renderer, observation)
 	if err != nil {
 		return err
 	}
-	result, err := repository.database.ExecContext(ctx, statement, arguments...)
+	result, err := transaction.ExecContext(ctx, statement, arguments...)
 	if err != nil {
 		return err
 	}
@@ -123,18 +132,30 @@ func (repository *SQLRepository) RecordObservation(ctx context.Context, observat
 	if changed != 1 {
 		return domain.ErrObservationDrift
 	}
-	return nil
+	if err := replaceKubernetesLaunchReceipt(ctx, transaction, repository.renderer, observation); err != nil {
+		return err
+	}
+	return transaction.Commit(ctx)
 }
 
-func (repository *SQLRepository) RecordProvisionFailure(ctx context.Context, identity domain.Identity) error {
+func (repository *SQLRepository) RecordProvisionFailure(ctx context.Context, identity domain.Identity) (returnedErr error) {
 	if repository == nil || ctx == nil || identity.Validate() != nil {
 		return domain.ErrInvalid
 	}
+	transaction, err := repository.profile.BeginWrite(ctx, repository.database)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if returnedErr != nil {
+			_ = transaction.Rollback(ctx)
+		}
+	}()
 	statement, arguments, err := buildFailureUpdate(repository.renderer, identity, time.Now().UTC().UnixMilli())
 	if err != nil {
 		return err
 	}
-	result, err := repository.database.ExecContext(ctx, statement, arguments...)
+	result, err := transaction.ExecContext(ctx, statement, arguments...)
 	if err != nil {
 		return err
 	}
@@ -145,7 +166,10 @@ func (repository *SQLRepository) RecordProvisionFailure(ctx context.Context, ide
 	if changed != 1 {
 		return domain.ErrObservationDrift
 	}
-	return nil
+	if err := deleteKubernetesLaunchReceipt(ctx, transaction, repository.renderer, identity.TenantID, identity.RuntimeID); err != nil {
+		return err
+	}
+	return transaction.Commit(ctx)
 }
 
 type rowScanner interface{ Scan(...any) error }
@@ -229,5 +253,5 @@ func updateRuntimeSpec(ctx context.Context, executor interface {
 	if err != nil || changed != 1 {
 		return fmt.Errorf("runtime desired state changed concurrently")
 	}
-	return nil
+	return deleteKubernetesLaunchReceipt(ctx, executor, renderer, value.TenantID, value.RuntimeID)
 }

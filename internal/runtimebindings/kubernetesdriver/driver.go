@@ -84,7 +84,7 @@ func (driver *Driver) Provision(ctx context.Context, request handlers.ProvisionR
 		if err != nil {
 			return domain.Observation{}, normalizeKubernetesError(err)
 		}
-		return driver.observation(request.Spec.Identity(), pod)
+		return driver.observation(ctx, request.Spec, pod)
 	}
 	if err != nil {
 		discardBootstrap(request.Bootstrap)
@@ -121,7 +121,7 @@ func (driver *Driver) Provision(ctx context.Context, request handlers.ProvisionR
 		driver.cleanupProvision(context.Background(), names)
 		return domain.Observation{}, err
 	}
-	return driver.observation(request.Spec.Identity(), ready)
+	return driver.observation(ctx, request.Spec, ready)
 }
 
 func (driver *Driver) Stop(ctx context.Context, identity domain.Identity) (domain.Observation, error) {
@@ -139,8 +139,7 @@ func (driver *Driver) Stop(ctx context.Context, identity domain.Identity) (domai
 	if err != nil {
 		return domain.Observation{}, normalizeKubernetesError(err)
 	}
-	observation, err := driver.observation(identity, pod)
-	if err != nil {
+	if err := validateObservedPodSafety(pod, driver.config); err != nil {
 		return domain.Observation{}, err
 	}
 	if err := driver.deleteRuntimeResources(ctx, names); err != nil {
@@ -152,10 +151,7 @@ func (driver *Driver) Stop(ctx context.Context, identity domain.Identity) (domai
 	if err := driver.reconcileEgressPolicy(ctx); err != nil {
 		return domain.Observation{}, err
 	}
-	observation.State = domain.StateStopped
-	observation.Endpoint = ""
-	observation.ObservedAt = driver.now().UTC()
-	return observation, nil
+	return driver.stoppedObservation(identity, pod)
 }
 
 func (driver *Driver) Remove(ctx context.Context, identity domain.Identity) error {
@@ -175,11 +171,11 @@ func (driver *Driver) Remove(ctx context.Context, identity domain.Identity) erro
 	return driver.reconcileEgressPolicy(ctx)
 }
 
-func (driver *Driver) Inspect(ctx context.Context, identity domain.Identity) (domain.Observation, error) {
-	if driver == nil || ctx == nil || identity.Validate() != nil {
+func (driver *Driver) Inspect(ctx context.Context, spec domain.RuntimeSpec) (domain.Observation, error) {
+	if driver == nil || ctx == nil || driver.validateSpec(spec) != nil {
 		return domain.Observation{}, domain.ErrInvalid
 	}
-	names, err := namesFor(identity)
+	names, err := namesFor(spec.Identity())
 	if err != nil {
 		return domain.Observation{}, err
 	}
@@ -190,10 +186,14 @@ func (driver *Driver) Inspect(ctx context.Context, identity domain.Identity) (do
 	if err != nil {
 		return domain.Observation{}, normalizeKubernetesError(err)
 	}
+	desired, err := buildRuntimePod(driver.config, spec, names)
+	if err != nil || validateRuntimePod(pod, desired) != nil {
+		return domain.Observation{}, domain.ErrObservationDrift
+	}
 	if err := driver.reconcileEgressPolicy(ctx); err != nil {
 		return domain.Observation{}, err
 	}
-	return driver.observation(identity, pod)
+	return driver.observation(ctx, spec, pod)
 }
 
 func (driver *Driver) validateSpec(spec domain.RuntimeSpec) error {
@@ -267,7 +267,8 @@ func (driver *Driver) ensureRuntimeNetworkPolicy(ctx context.Context, names reso
 	return validateNetworkPolicy(actual, desired)
 }
 
-func (driver *Driver) observation(identity domain.Identity, pod *corev1.Pod) (domain.Observation, error) {
+func (driver *Driver) observation(ctx context.Context, spec domain.RuntimeSpec, pod *corev1.Pod) (domain.Observation, error) {
+	identity := spec.Identity()
 	names, err := namesFor(identity)
 	if err != nil || pod == nil || pod.Namespace != driver.config.Namespace || pod.Name != names.pod ||
 		pod.Labels[labelOwnerScope] != names.ownerScope || pod.Labels[labelRuntimeScope] != names.runtimeScope ||
@@ -280,7 +281,8 @@ func (driver *Driver) observation(identity domain.Identity, pod *corev1.Pod) (do
 	if err := validateObservedPodSafety(pod, driver.config); err != nil {
 		return domain.Observation{}, err
 	}
-	state := observedPodState(pod, driver.now().UTC())
+	observedAt := driver.now().UTC()
+	state := observedPodState(pod, observedAt)
 	endpoint := ""
 	if state == domain.StateReady {
 		endpoint = "http://" + names.service + "." + driver.config.Namespace + ".svc:" + strconv.FormatInt(int64(RuntimePort), 10)
@@ -296,12 +298,94 @@ func (driver *Driver) observation(identity domain.Identity, pod *corev1.Pod) (do
 		FencingRevision:         identity.FencingRevision,
 		State:                   state,
 		Endpoint:                endpoint,
-		ObservedAt:              driver.now().UTC(),
+		ObservedAt:              observedAt,
+	}
+	if state == domain.StateReady {
+		receipt, err := driver.kubernetesLaunchReceipt(ctx, spec, pod, names, observedAt)
+		if err != nil {
+			return domain.Observation{}, err
+		}
+		observation.KubernetesLaunchReceipt = &receipt
 	}
 	if observation.Validate() != nil {
 		return domain.Observation{}, domain.ErrObservationDrift
 	}
 	return observation, nil
+}
+
+func (driver *Driver) kubernetesLaunchReceipt(
+	ctx context.Context,
+	spec domain.RuntimeSpec,
+	pod *corev1.Pod,
+	names resourceNames,
+	observedAt time.Time,
+) (domain.KubernetesLaunchReceipt, error) {
+	claim, err := driver.cluster.GetPersistentVolumeClaim(ctx, driver.config.Namespace, names.ownerVolume)
+	if err != nil {
+		return domain.KubernetesLaunchReceipt{}, normalizeKubernetesError(err)
+	}
+	if claim == nil {
+		return domain.KubernetesLaunchReceipt{}, domain.ErrObservationDrift
+	}
+	if err := validateOwnerVolume(claim, buildOwnerVolume(driver.config, spec, names)); err != nil {
+		return domain.KubernetesLaunchReceipt{}, err
+	}
+	service, err := driver.cluster.GetService(ctx, driver.config.Namespace, names.service)
+	if err != nil {
+		return domain.KubernetesLaunchReceipt{}, normalizeKubernetesError(err)
+	}
+	if service == nil {
+		return domain.KubernetesLaunchReceipt{}, domain.ErrObservationDrift
+	}
+	if err := validateRuntimeService(service, buildRuntimeService(driver.config, names)); err != nil {
+		return domain.KubernetesLaunchReceipt{}, err
+	}
+	policy, err := driver.cluster.GetNetworkPolicy(ctx, driver.config.Namespace, names.networkPolicy)
+	if err != nil {
+		return domain.KubernetesLaunchReceipt{}, normalizeKubernetesError(err)
+	}
+	if policy == nil {
+		return domain.KubernetesLaunchReceipt{}, domain.ErrObservationDrift
+	}
+	if err := validateNetworkPolicy(policy, buildRuntimeNetworkPolicy(driver.config, names)); err != nil {
+		return domain.KubernetesLaunchReceipt{}, err
+	}
+	launchedAt := time.Time{}
+	for _, status := range pod.Status.ContainerStatuses {
+		if status.Name == runtimeContainerName && status.State.Running != nil {
+			launchedAt = status.State.Running.StartedAt.Time.UTC()
+			break
+		}
+	}
+	receipt := domain.KubernetesLaunchReceipt{
+		TenantID: spec.TenantID, RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, ImageDigest: spec.Image.Digest,
+		SecurityProfileRevision: spec.SecurityProfileRevision, NetworkPolicyRevision: spec.NetworkPolicyRevision, FencingRevision: spec.FencingRevision,
+		PodUID: string(pod.UID), PersistentVolumeClaimUID: string(claim.UID), ServiceUID: string(service.UID), NetworkPolicyUID: string(policy.UID),
+		LaunchedAt: launchedAt, ObservedAt: observedAt,
+	}
+	if receipt.Validate() != nil {
+		return domain.KubernetesLaunchReceipt{}, domain.ErrObservationDrift
+	}
+	return receipt, nil
+}
+
+func (driver *Driver) stoppedObservation(identity domain.Identity, pod *corev1.Pod) (domain.Observation, error) {
+	names, err := namesFor(identity)
+	if err != nil || pod == nil || pod.Namespace != driver.config.Namespace || pod.Name != names.pod ||
+		pod.Labels[labelOwnerScope] != names.ownerScope || pod.Labels[labelRuntimeScope] != names.runtimeScope ||
+		pod.Annotations[annotationFencing] != strconv.FormatUint(identity.FencingRevision, 10) {
+		return domain.Observation{}, domain.ErrObservationDrift
+	}
+	value := domain.Observation{
+		TenantID: identity.TenantID, RuntimeID: identity.RuntimeID, OwnerKey: identity.OwnerKey, Driver: domain.DriverKubernetes,
+		ImageDigest: pod.Annotations[annotationImage], SecurityProfileRevision: pod.Annotations[annotationSecurity],
+		NetworkPolicyRevision: pod.Annotations[annotationNetwork], FencingRevision: identity.FencingRevision,
+		State: domain.StateStopped, ObservedAt: driver.now().UTC(),
+	}
+	if value.Validate() != nil {
+		return domain.Observation{}, domain.ErrObservationDrift
+	}
+	return value, nil
 }
 
 func validateObservedPodSafety(pod *corev1.Pod, config Config) error {
