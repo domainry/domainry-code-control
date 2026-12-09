@@ -169,12 +169,8 @@ type WorkspaceManagementItem struct {
 }
 
 func (value WorkspaceManagementItem) Validate() error {
-	workspace := domain.Workspace{
-		TenantID: "validation", WorkspaceID: value.WorkspaceID, OwnerKey: "validation", RelativePath: value.RelativePath,
-		State: value.State, CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt,
-	}
-	if workspace.Validate() != nil || value.RuntimeID.Validate() != nil || !ValidScopeIdentifier(value.UserID) ||
-		!ValidScopeIdentifier(value.ExecutionProfile) {
+	if value.WorkspaceID.Validate() != nil || value.RuntimeID.Validate() != nil || !ValidScopeIdentifier(value.UserID) || !ValidScopeIdentifier(value.ExecutionProfile) ||
+		value.State.Validate() != nil || value.RelativePath != "/workspaces/"+string(value.WorkspaceID) || value.CreatedAt.IsZero() || value.UpdatedAt.Before(value.CreatedAt) {
 		return domain.ErrInvalid
 	}
 	return nil

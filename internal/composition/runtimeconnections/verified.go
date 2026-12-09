@@ -2,7 +2,6 @@ package runtimeconnections
 
 import (
 	"context"
-	"errors"
 	"io"
 	"mime"
 	"net"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 	protocol "github.com/domainry/praxis-protocol/go/v4"
 )
 
@@ -18,7 +18,7 @@ const (
 	maximumIdentityResponseSize = 4 << 10
 )
 
-var ErrRuntimeConnectionUnavailable = errors.New("Runtime connection is unavailable")
+var ErrRuntimeConnectionUnavailable = handlers.ErrWorkspaceRuntimeUnavailable
 
 func (registry *Registry) ResolveVerified(
 	ctx context.Context,

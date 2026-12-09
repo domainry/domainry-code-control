@@ -11,8 +11,11 @@ import (
 )
 
 var (
-	ErrInvalid          = errors.New("runtime control value is invalid")
-	ErrObservationDrift = errors.New("runtime observation does not match the desired specification")
+	ErrInvalid             = errors.New("runtime control value is invalid")
+	ErrNotFound            = errors.New("runtime control value was not found")
+	ErrConflict            = errors.New("runtime control state conflicts with the request")
+	ErrIdempotencyConflict = errors.New("runtime control command identity was reused with different content")
+	ErrObservationDrift    = errors.New("runtime observation does not match the desired specification")
 )
 
 const (

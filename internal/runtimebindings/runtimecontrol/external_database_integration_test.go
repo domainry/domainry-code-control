@@ -71,7 +71,7 @@ func exerciseExternalDatabaseContract(t *testing.T, repository *SQLRepository, d
 	if _, err := repository.Reserve(t.Context(), ownerB, integrationSpec(tenantB, "runtime-b-"+suffix, "owner-b-"+suffix)); err != nil {
 		t.Fatal(err)
 	}
-	workspace, err := domain.NewWorkspace(tenantA, domain.WorkspaceID("workspace-a-"+suffix), reservedA.OwnerKey, time.Now().UTC())
+	workspace, err := newTestWorkspace(tenantA, domain.WorkspaceID("workspace-a-"+suffix), reservedA.OwnerKey, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}

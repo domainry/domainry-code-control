@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 	protocol "github.com/domainry/praxis-protocol/go/v4"
 )
 
@@ -22,8 +23,35 @@ const (
 
 var (
 	ErrConversationRevisionConflict = errors.New("conversation revision changed")
-	ErrRuntimeRequestRejected       = errors.New("Runtime request was rejected")
+	ErrRuntimeRequestRejected       = handlers.ErrWorkspaceRuntimeRejected
 )
+
+func (registry *Registry) ExecuteWorkspaceCommand(
+	ctx context.Context,
+	now time.Time,
+	tenantID string,
+	runtimeID string,
+	command protocol.RuntimeWorkspaceCommand,
+	expectedCommandID protocol.CommandID,
+	expectedWorkspaceID protocol.WorkspaceID,
+) (protocol.RuntimeWorkspaceCommandResult, error) {
+	if expectedCommandID == "" || expectedWorkspaceID == "" {
+		return protocol.RuntimeWorkspaceCommandResult{}, ErrRuntimeRequestRejected
+	}
+	connection, err := registry.ResolveVerified(ctx, now, tenantID, runtimeID)
+	if err != nil {
+		return protocol.RuntimeWorkspaceCommandResult{}, err
+	}
+	var output protocol.RuntimeWorkspaceCommandResult
+	if _, err := registry.runtimeRequest(ctx, connection, http.MethodPost, "/praxis/v1/workspaces/command", command, http.StatusOK, &output); err != nil {
+		return protocol.RuntimeWorkspaceCommandResult{}, err
+	}
+	if output.CommandID != expectedCommandID || output.Workspace.WorkspaceID != expectedWorkspaceID {
+		registry.invalidate(connection)
+		return protocol.RuntimeWorkspaceCommandResult{}, ErrRuntimeConnectionUnavailable
+	}
+	return output, nil
+}
 
 func (registry *Registry) ConversationRevision(
 	ctx context.Context,

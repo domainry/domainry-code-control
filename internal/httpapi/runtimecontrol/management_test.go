@@ -201,7 +201,7 @@ func (stub *managementQueriesStub) ListWorkspaceManagement(_ context.Context, in
 	now := managementTestNow
 	return handlers.WorkspaceManagementPage{Page: input.Page, Total: 1, Items: []handlers.WorkspaceManagementItem{{
 		WorkspaceID: "workspace-a", RuntimeID: "runtime-a", UserID: "user-a", ExecutionProfile: "standard", RelativePath: "/workspaces/workspace-a",
-		State: domain.WorkspaceActive, CreatedAt: now, UpdatedAt: now,
+		State: domain.WorkspaceReady, CreatedAt: now, UpdatedAt: now,
 	}}}, nil
 }
 

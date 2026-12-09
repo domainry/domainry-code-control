@@ -72,6 +72,7 @@ type Client struct {
 	binding       identitysdk.Binding
 	authenticator identitysdk.PrincipalAuthenticator
 	authorization identitysdk.Authorization
+	permissions   identitysdk.PermissionRegistry
 }
 
 func Open(ctx context.Context, config Config) (*Client, error) {
@@ -109,7 +110,12 @@ func Open(ctx context.Context, config Config) (*Client, error) {
 		closeOnError()
 		return nil, err
 	}
-	return &Client{binding: binding, authenticator: authenticator, authorization: binding.Authorization()}, nil
+	permissions := binding.Permissions()
+	if permissions == nil {
+		closeOnError()
+		return nil, errors.New("Identity permission registry is unavailable")
+	}
+	return &Client{binding: binding, authenticator: authenticator, authorization: binding.Authorization(), permissions: permissions}, nil
 }
 
 func (client *Client) Authenticator() identitysdk.PrincipalAuthenticator {
@@ -124,6 +130,30 @@ func (client *Client) Authorization() identitysdk.Authorization {
 		return nil
 	}
 	return client.authorization
+}
+
+func (client *Client) ReconcilePermissions(ctx context.Context, sourceOwner string, definitions []identitysdk.PermissionDefinition) error {
+	if client == nil || client.permissions == nil || ctx == nil {
+		return errors.New("Identity permission registry is unavailable")
+	}
+	reader, ok := client.permissions.(identitysdk.PermissionSnapshotReader)
+	if !ok {
+		return errors.New("Identity permission snapshot reader is unavailable")
+	}
+	snapshotRequest := identitysdk.PermissionSourceSnapshotRequest{SourceOwner: sourceOwner}
+	snapshot, err := reader.CurrentSourceSnapshot(ctx, snapshotRequest)
+	if err != nil || snapshot.ValidateFor(snapshotRequest) != nil {
+		return errors.New("Identity permission snapshot is unavailable")
+	}
+	request, err := identitysdk.NewPermissionReconcileRequest(sourceOwner, snapshot.SnapshotHash, definitions)
+	if err != nil {
+		return err
+	}
+	receipt, err := client.permissions.Reconcile(ctx, request)
+	if err != nil {
+		return err
+	}
+	return receipt.ValidateFor(request)
 }
 
 func (client *Client) Close(ctx context.Context) error {

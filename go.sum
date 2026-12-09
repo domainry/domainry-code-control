@@ -24,6 +24,8 @@ github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209093118-4e7da4ff83f8 h1:
 github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209093118-4e7da4ff83f8/go.mod h1:n28zjmPspgnrDqO4b6ZdmD37WClBD8wzaYiYEO1StyY=
 github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209114646-854adb4ab1be h1:eSw4HWItMD1Xzu5QBryFSrEuYYcjYSoGvVZNz1SchzY=
 github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209114646-854adb4ab1be/go.mod h1:n28zjmPspgnrDqO4b6ZdmD37WClBD8wzaYiYEO1StyY=
+github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209123815-a25c225cd73b h1:rUhL/rvHURdPlXxdPvk2AX41urC3WfuY9AQhvVEI4m0=
+github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209123815-a25c225cd73b/go.mod h1:n28zjmPspgnrDqO4b6ZdmD37WClBD8wzaYiYEO1StyY=
 github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/emicklei/go-restful/v3 v3.13.0 h1:C4Bl2xDndpU6nJ4bc1jXd+uTmYPVUwkD6bFY/oTyCes=

@@ -17,6 +17,7 @@ const (
 	ownerTable               = "praxis_runtime_owners"
 	runtimeTable             = "praxis_runtimes"
 	workspaceTable           = "praxis_control_workspaces"
+	workspaceCommandTable    = "praxis_workspace_commands"
 	commandTable             = "praxis_runtime_commands"
 	nodeTable                = "praxis_control_nodes"
 	managementRateLimitTable = "praxis_control_management_rate_limits"
@@ -84,9 +85,24 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 		schema.NewTable(repository.renderer, workspaceTable).IfNotExists().Columns(
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("workspace_id", schema.TextKey(191)).NotNull(),
 			schema.Column("owner_key", schema.TextKey(191)).NotNull(), schema.Column("relative_path", schema.TextKey(512)).NotNull(),
-			schema.Column("state", schema.TextKey(32)).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
-			schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("display_name", schema.TextKey(128)).NotNull(), schema.Column("coding_agent_provider", schema.TextKey(128)).NotNull(),
+			schema.Column("coding_agent_mode", schema.TextKey(32)).NotNull(), schema.Column("requested_model_id", schema.TextKey(256)).NotNull(),
+			schema.Column("execution_profile", schema.TextKey(191)).NotNull(), schema.Column("workspace_disk_bytes", schema.BigInt()).NotNull(),
+			schema.Column("repository_binding_id", schema.TextKey(191)).NotNull(), schema.Column("environment_id", schema.TextKey(191)).NotNull(),
+			schema.Column("budget_id", schema.TextKey(191)).NotNull(), schema.Column("desired_state", schema.TextKey(32)).NotNull(),
+			schema.Column("state", schema.TextKey(32)).NotNull(), schema.Column("policy_revision", schema.TextKey(71)).NotNull(),
+			schema.Column("applied_policy_revision", schema.TextKey(71)).NotNull(), schema.Column("desired_revision", schema.BigInt()).NotNull(),
+			schema.Column("desired_command_id", schema.TextKey(191)).NotNull(), schema.Column("delete_data", schema.Boolean()).NotNull(),
+			schema.Column("last_error_code", schema.TextKey(191)).NotNull(),
+			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("tenant_id", "workspace_id").Unique("tenant_id", "owner_key", "relative_path"),
+		schema.NewTable(repository.renderer, workspaceCommandTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("user_id", schema.TextKey(191)).NotNull(),
+			schema.Column("command_id", schema.TextKey(191)).NotNull(), schema.Column("workspace_id", schema.TextKey(191)).NotNull(),
+			schema.Column("command_kind", schema.TextKey(32)).NotNull(), schema.Column("request_digest", schema.TextKey(71)).NotNull(),
+			schema.Column("observed_status", schema.TextKey(32)).NotNull(), schema.Column("created_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "user_id", "command_id"),
 		schema.NewTable(repository.renderer, commandTable).IfNotExists().Columns(
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("command_id", schema.TextKey(191)).NotNull(),
 			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
@@ -129,6 +145,8 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 	indexes := []*schema.IndexBuilder{
 		schema.NewIndex(repository.renderer, "idx_praxis_runtime_owner_user", ownerTable).Columns("tenant_id", "user_id", "execution_profile"),
 		schema.NewIndex(repository.renderer, "idx_praxis_runtime_state", runtimeTable).Columns("tenant_id", "state", "updated_at_ms"),
+		schema.NewIndex(repository.renderer, "idx_praxis_workspace_reconcile", workspaceTable).Columns("desired_state", "state", "updated_at_ms", "workspace_id"),
+		schema.NewIndex(repository.renderer, "idx_praxis_workspace_owner", workspaceTable).Columns("tenant_id", "owner_key", "workspace_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_runtime_command_delivery", commandTable).Columns("tenant_id", "status", "created_at_ms", "command_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_control_node_freshness", nodeTable).Columns("status", "last_seen_at_ms", "node_id"),
 		schema.NewIndex(repository.renderer, "idx_praxis_control_security_time", managementSecurityTable).Columns("occurred_at_ms", "event_id"),

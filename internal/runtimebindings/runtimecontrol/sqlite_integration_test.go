@@ -101,8 +101,8 @@ func TestSQLiteWorkspaceRemovalCannotDeleteRuntimeOrSiblingWorkspace(t *testing.
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	first, _ := domain.NewWorkspace("tenant-a", "workspace-a", spec.OwnerKey, now)
-	second, _ := domain.NewWorkspace("tenant-a", "workspace-b", spec.OwnerKey, now.Add(time.Millisecond))
+	first, _ := newTestWorkspace("tenant-a", "workspace-a", spec.OwnerKey, now)
+	second, _ := newTestWorkspace("tenant-a", "workspace-b", spec.OwnerKey, now.Add(time.Millisecond))
 	if err := repository.CreateWorkspace(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
@@ -143,9 +143,9 @@ func TestSQLiteManagementProjectionIsTenantBoundAndPaginated(t *testing.T) {
 	if _, err := repository.Reserve(t.Context(), domain.Owner{TenantID: "tenant-b", UserID: "user-a", ExecutionProfile: "standard"}, integrationSpec("tenant-b", "runtime-other", "owner-other")); err != nil {
 		t.Fatal(err)
 	}
-	workspaceA, _ := domain.NewWorkspace("tenant-a", "workspace-a", first.OwnerKey, now)
-	workspaceB, _ := domain.NewWorkspace("tenant-a", "workspace-b", second.OwnerKey, now.Add(time.Millisecond))
-	workspaceOther, _ := domain.NewWorkspace("tenant-b", "workspace-other", "owner-other", now)
+	workspaceA, _ := newTestWorkspace("tenant-a", "workspace-a", first.OwnerKey, now)
+	workspaceB, _ := newTestWorkspace("tenant-a", "workspace-b", second.OwnerKey, now.Add(time.Millisecond))
+	workspaceOther, _ := newTestWorkspace("tenant-b", "workspace-other", "owner-other", now)
 	for _, workspace := range []domain.Workspace{workspaceA, workspaceB, workspaceOther} {
 		if err := repository.CreateWorkspace(t.Context(), workspace); err != nil {
 			t.Fatal(err)

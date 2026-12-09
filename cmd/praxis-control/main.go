@@ -18,8 +18,10 @@ import (
 	"github.com/domainry/praxis-control/internal/composition/identityclient"
 	"github.com/domainry/praxis-control/internal/composition/noderegistry"
 	"github.com/domainry/praxis-control/internal/composition/relayconnections"
+	"github.com/domainry/praxis-control/internal/composition/runtimeconfiguration"
 	"github.com/domainry/praxis-control/internal/composition/runtimeconnections"
 	"github.com/domainry/praxis-control/internal/composition/runtimeidentityclient"
+	workspacehandlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 	conversationhttp "github.com/domainry/praxis-control/internal/httpapi/conversation"
 	"github.com/domainry/praxis-control/internal/httpapi/frontendmodule"
 	runtimehttp "github.com/domainry/praxis-control/internal/httpapi/runtimecontrol"
@@ -63,6 +65,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	runtimeConfig, err := runtimeconfiguration.FromEnvironment()
+	if err != nil {
+		return err
+	}
 	connectionRegistry, err := runtimeconnections.NewRegistry(connectionPolicy)
 	if err != nil {
 		return err
@@ -97,6 +103,9 @@ func run() error {
 		return err
 	}
 	defer identity.Close(context.Background())
+	if err := identity.ReconcilePermissions(startupContext, runtimehttp.PermissionSourceOwner(), runtimehttp.PermissionDefinitions()); err != nil {
+		return err
+	}
 	runtimeIdentity, err := runtimeidentityclient.Open(runtimeIdentityConfig)
 	if err != nil {
 		return err
@@ -125,11 +134,27 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	workspaceApplication, err := workspacehandlers.NewWorkspaceApplication(repository, runtimeConfig, connectionRegistry)
+	if err != nil {
+		return err
+	}
+	workspaceAPI, err := runtimehttp.NewWorkspaceHandler(runtimehttp.Config{
+		AllowedOrigins: origins,
+		Development:    identityConfig.Development,
+	}, identity.Authenticator(), workspaceApplication)
+	if err != nil {
+		return err
+	}
+	coding := http.NewServeMux()
+	coding.Handle(runtimehttp.CodeBasePath+"/config", workspaceAPI)
+	coding.Handle(runtimehttp.CodeBasePath+"/nodes", workspaceAPI)
+	coding.Handle(runtimehttp.CodeBasePath+"/workspaces/command", workspaceAPI)
+	coding.Handle(conversationhttp.BasePath+"/", conversations)
 	frontend, err := frontendmodule.NewRoutes()
 	if err != nil {
 		return err
 	}
-	application, err := httpservice.NewRouter(management, nodes, conversations, frontend)
+	application, err := httpservice.NewRouter(management, nodes, coding, frontend)
 	if err != nil {
 		return err
 	}
@@ -150,6 +175,7 @@ func run() error {
 
 	shutdownContext, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go reconcileWorkspaces(shutdownContext, workspaceApplication)
 	go func() {
 		<-shutdownContext.Done()
 		context, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -162,6 +188,21 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+func reconcileWorkspaces(ctx context.Context, application *workspacehandlers.WorkspaceApplication) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		reconcileContext, cancel := context.WithTimeout(ctx, 20*time.Second)
+		_ = application.Reconcile(reconcileContext, time.Now().UTC())
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func healthHandler(check func(context.Context) error) http.Handler {

@@ -11,29 +11,43 @@ const permissionSourceOwner = "service:praxis-control"
 func PermissionSourceOwner() string { return permissionSourceOwner }
 
 func PermissionDefinitions() []identitysdk.PermissionDefinition {
-	capability := PermissionControlResourceRead
-	separator := strings.LastIndexByte(capability, '.')
-	resource, operation := capability[:separator], capability[separator+1:]
-	return []identitysdk.PermissionDefinition{{
-		PermissionKey: capability, ModuleKey: "control", GroupKey: resource,
-		ResourceKey: resource, OperationKey: operation, Label: "View Control resources",
-		Description: "View runtimes and workspaces owned by the current tenant", Category: "Code Control",
-		SourceKind: "module_http", GrantMode: "direct", ScopeKind: "none", DefaultLocale: "en",
-		I18n: identitysdk.PermissionLocalizedText{
+	return []identitysdk.PermissionDefinition{
+		permissionDefinition(
+			PermissionControlResourceRead, "View Control resources", "View runtimes and workspaces owned by the current tenant",
+			"查看控制资源", "查看当前租户拥有的运行时和工作区", "制御リソースを表示", "現在のテナントが所有するランタイムとワークスペースを表示します",
+		),
+		permissionDefinition(
+			PermissionWorkspaceRead, "View coding workspaces", "View coding workspaces owned by the current user",
+			"查看编程工作区", "查看当前用户拥有的编程工作区", "コーディングワークスペースを表示", "現在のユーザーが所有するコーディングワークスペースを表示します",
+		),
+		permissionDefinition(
+			PermissionWorkspaceManage, "Manage coding workspaces", "Create and operate coding workspaces owned by the current user",
+			"管理编程工作区", "创建并操作当前用户拥有的编程工作区", "コーディングワークスペースを管理", "現在のユーザーが所有するコーディングワークスペースを作成および操作します",
+		),
+	}
+}
+
+func permissionDefinition(key, label, description, zhLabel, zhDescription, jaLabel, jaDescription string) identitysdk.PermissionDefinition {
+	separator := strings.LastIndexByte(key, '.')
+	resource, operation := key[:separator], key[separator+1:]
+	return identitysdk.PermissionDefinition{
+		PermissionKey: key, ModuleKey: "control", GroupKey: resource, ResourceKey: resource, OperationKey: operation,
+		Label: label, Description: description, Category: "Code Control", SourceKind: "module_http", GrantMode: "direct", ScopeKind: "none",
+		DefaultLocale: "en", I18n: identitysdk.PermissionLocalizedText{
 			"en": {
-				ModuleLabel: "Code Control", GroupLabel: "Runtime resources", ResourceLabel: "Control resources", OperationLabel: "View",
-				Label: "View Control resources", Description: "View runtimes and workspaces owned by the current tenant",
+				ModuleLabel: "Code Control", GroupLabel: "Coding workspaces", ResourceLabel: "Coding workspaces", OperationLabel: operation,
+				Label: label, Description: description,
 			},
 			"zh-CN": {
-				ModuleLabel: "代码控制", GroupLabel: "运行资源", ResourceLabel: "控制资源", OperationLabel: "查看",
-				Label: "查看控制资源", Description: "查看当前租户拥有的运行时和工作区",
+				ModuleLabel: "代码控制", GroupLabel: "编程工作区", ResourceLabel: "编程工作区", OperationLabel: operation,
+				Label: zhLabel, Description: zhDescription,
 			},
 			"ja": {
-				ModuleLabel: "コード制御", GroupLabel: "ランタイムリソース", ResourceLabel: "制御リソース", OperationLabel: "表示",
-				Label: "制御リソースを表示", Description: "現在のテナントが所有するランタイムとワークスペースを表示します",
+				ModuleLabel: "コード制御", GroupLabel: "コーディングワークスペース", ResourceLabel: "コーディングワークスペース", OperationLabel: operation,
+				Label: jaLabel, Description: jaDescription,
 			},
 		},
-	}}
+	}
 }
 
 func ManagementEndpointPolicies() []ManagementEndpointPolicy {

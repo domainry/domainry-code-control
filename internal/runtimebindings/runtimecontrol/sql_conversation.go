@@ -25,7 +25,7 @@ func (repository *SQLRepository) ResolveConversationRuntime(
 	).Join(ownerWorkspaceJoin("w", "o"), runtimeWorkspaceJoin("w", "r")).Where(query.And(
 		query.EqualValue(query.QualifiedColumn("w", "tenant_id"), tenantID),
 		query.EqualValue(query.QualifiedColumn("w", "workspace_id"), string(workspaceID)),
-		query.EqualValue(query.QualifiedColumn("w", "state"), string(domain.WorkspaceActive)),
+		query.EqualValue(query.QualifiedColumn("w", "state"), string(domain.WorkspaceReady)),
 		query.EqualValue(query.QualifiedColumn("o", "user_id"), userID),
 		query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateReady)),
 	)).Limit(2).Build()
