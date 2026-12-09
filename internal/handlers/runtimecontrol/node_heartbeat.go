@@ -27,6 +27,7 @@ type NodeCommandCapabilities interface {
 }
 
 type RuntimeConnection struct {
+	Driver                 domain.DriverKind
 	TenantID               string
 	UserID                 string
 	ExecutionProfile       string
@@ -45,8 +46,8 @@ type RuntimeConnection struct {
 }
 
 func (value RuntimeConnection) String() string {
-	return fmt.Sprintf("RuntimeConnection{tenant_id:%q, user_id:%q, execution_profile:%q, runtime_id:%q, node_id:%q, endpoint:%q, access_token:[redacted], principal_access_token:[redacted], control_token:[redacted], access_expires_at:%s, principal_expires_at:%s, control_expires_at:%s, fencing_revision:%d, authorization_revision:%q, supports_encrypted_relay:%t}",
-		value.TenantID, value.UserID, value.ExecutionProfile, value.RuntimeID, value.NodeID, value.Endpoint, value.AccessExpiresAt.UTC().Format(time.RFC3339),
+	return fmt.Sprintf("RuntimeConnection{driver:%q, tenant_id:%q, user_id:%q, execution_profile:%q, runtime_id:%q, node_id:%q, endpoint:%q, access_token:[redacted], principal_access_token:[redacted], control_token:[redacted], access_expires_at:%s, principal_expires_at:%s, control_expires_at:%s, fencing_revision:%d, authorization_revision:%q, supports_encrypted_relay:%t}",
+		value.Driver, value.TenantID, value.UserID, value.ExecutionProfile, value.RuntimeID, value.NodeID, value.Endpoint, value.AccessExpiresAt.UTC().Format(time.RFC3339),
 		value.PrincipalExpiresAt.UTC().Format(time.RFC3339), value.ControlExpiresAt.UTC().Format(time.RFC3339), value.FencingRevision, value.AuthorizationRevision, value.SupportsEncryptedRelay)
 }
 
@@ -128,6 +129,7 @@ func ProcessNodeHeartbeat(
 			}
 			launchReceipts = append(launchReceipts, receipt)
 			publishedConnections = append(publishedConnections, RuntimeConnection{
+				Driver:   domain.DriverRemoteDocker,
 				TenantID: assignment.Owner.TenantID, UserID: assignment.Owner.UserID, ExecutionProfile: assignment.Owner.ExecutionProfile,
 				RuntimeID: string(assignment.Spec.RuntimeID), NodeID: string(assignment.Spec.NodeID), Endpoint: *observation.ControlEndpoint,
 				AccessToken: observation.Access.Token, AccessExpiresAt: time.UnixMilli(int64(observation.Access.ExpiresAt)).UTC(),

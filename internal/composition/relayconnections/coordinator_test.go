@@ -44,7 +44,7 @@ func (stub *ticketStub) IssueRelayTicket(_ context.Context, request runtimeident
 func TestCoordinatorBindsNodeAndClientTicketsToDifferentHolderKeys(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	connection := runtimeconnections.Connection{
-		TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a", NodeID: "node-a",
+		Driver: domain.DriverRemoteDocker, TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a", NodeID: "node-a",
 		Endpoint: "http://127.0.0.1:3000", AccessToken: "runtime-api-access", AccessExpiresAt: now.Add(time.Minute),
 		PrincipalAccessToken: "runtime-principal", PrincipalExpiresAt: now.Add(5 * time.Minute),
 		ControlToken: "control-access", ControlExpiresAt: now.Add(time.Minute), FencingRevision: 7, AuthorizationRevision: "revision-a",
@@ -94,7 +94,7 @@ func TestCoordinatorRejectsWorkspaceOwnerMismatch(t *testing.T) {
 func TestCoordinatorUsesRestrictedGatewayForKubernetesRuntime(t *testing.T) {
 	now := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
 	connection := runtimeconnections.Connection{
-		TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a",
+		Driver: domain.DriverKubernetes, TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a",
 		Endpoint:    "http://prx-runtime-0123456789abcdef0123456789abcdef.praxis-runtimes.svc:3000",
 		AccessToken: "runtime-api-access", AccessExpiresAt: now.Add(time.Minute),
 	}

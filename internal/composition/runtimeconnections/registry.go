@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,7 +18,7 @@ import (
 type Connection = handlers.RuntimeConnection
 
 func validateConnection(value Connection, now time.Time, policy *Policy) error {
-	if !validIdentifier(value.TenantID) || !validIdentifier(value.UserID) || !validIdentifier(value.ExecutionProfile) || !validIdentifier(value.RuntimeID) ||
+	if value.Driver != domain.DriverRemoteDocker || !validIdentifier(value.TenantID) || !validIdentifier(value.UserID) || !validIdentifier(value.ExecutionProfile) || !validIdentifier(value.RuntimeID) ||
 		!validIdentifier(value.NodeID) || value.AccessToken == "" || len(value.AccessToken) > 16<<10 ||
 		value.AccessToken != strings.TrimSpace(value.AccessToken) || strings.ContainsAny(value.AccessToken, " \t\r\n") ||
 		value.PrincipalAccessToken == "" || len(value.PrincipalAccessToken) > 16<<10 || value.PrincipalAccessToken != strings.TrimSpace(value.PrincipalAccessToken) ||
@@ -115,6 +116,7 @@ func (registry *Registry) RegisterDirectRuntime(
 		return err
 	}
 	connection := Connection{
+		Driver:   spec.Driver,
 		TenantID: owner.TenantID, UserID: owner.UserID, ExecutionProfile: owner.ExecutionProfile,
 		RuntimeID: string(spec.RuntimeID), Endpoint: observation.Endpoint, AccessToken: accessToken,
 		AccessExpiresAt: expiresAt, FencingRevision: spec.FencingRevision,
@@ -123,6 +125,13 @@ func (registry *Registry) RegisterDirectRuntime(
 	registry.connections[connectionKey(connection.TenantID, connection.RuntimeID)] = connection
 	registry.mutex.Unlock()
 	return nil
+}
+
+func (registry *Registry) validateEndpoint(connection Connection) (*url.URL, error) {
+	if connection.Driver == domain.DriverRemoteDocker {
+		return registry.policy.ValidateEndpoint(connection.NodeID, connection.Endpoint)
+	}
+	return registry.policy.ValidateDirectEndpoint(connection.Driver, connection.Endpoint)
 }
 
 func issueRuntimeAccessToken(secret []byte, expiresAt time.Time) (string, error) {

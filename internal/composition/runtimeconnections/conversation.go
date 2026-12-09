@@ -143,7 +143,7 @@ func (registry *Registry) runtimeRequest(
 	if ctx == nil || registry == nil || registry.policy == nil || path == "" || !strings.HasPrefix(path, "/praxis/v1/") {
 		return 0, ErrRuntimeConnectionUnavailable
 	}
-	endpoint, err := registry.policy.ValidateEndpoint(connection.NodeID, connection.Endpoint)
+	endpoint, err := registry.validateEndpoint(connection)
 	if err != nil {
 		registry.invalidate(connection)
 		return 0, ErrRuntimeConnectionUnavailable

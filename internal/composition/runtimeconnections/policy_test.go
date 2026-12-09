@@ -100,7 +100,7 @@ func TestRegistryIsTenantScopedExpiresAndRedactsAccess(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	connection := Connection{
-		TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a", NodeID: "node-a",
+		Driver: domain.DriverRemoteDocker, TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a", NodeID: "node-a",
 		Endpoint: "http://10.20.30.40:30042", AccessToken: "secret-runtime-access", AccessExpiresAt: now.Add(time.Minute),
 		PrincipalAccessToken: "secret-principal-access", PrincipalExpiresAt: now.Add(5 * time.Minute),
 		ControlToken: "secret-control-access", ControlExpiresAt: now.Add(time.Minute), FencingRevision: 4, AuthorizationRevision: "revision-a",

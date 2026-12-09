@@ -33,7 +33,7 @@ func (registry *Registry) ResolveVerified(
 	if !found {
 		return Connection{}, ErrRuntimeConnectionUnavailable
 	}
-	endpoint, err := registry.policy.ValidateEndpoint(connection.NodeID, connection.Endpoint)
+	endpoint, err := registry.validateEndpoint(connection)
 	if err != nil {
 		registry.invalidate(connection)
 		return Connection{}, ErrRuntimeConnectionUnavailable
