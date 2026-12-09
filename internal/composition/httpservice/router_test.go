@@ -28,7 +28,7 @@ func TestRouterPublishesManagementAndFrontendOnOneHandler(t *testing.T) {
 	conversations := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		response.WriteHeader(http.StatusAccepted)
 	})
-	router, err := NewRouter(management, nodes, conversations, frontend)
+	router, err := NewRouter(management, nodes, conversations, frontend, http.NotFoundHandler())
 	if err != nil {
 		t.Fatal(err)
 	}

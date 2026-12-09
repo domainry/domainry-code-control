@@ -17,6 +17,7 @@ func TestConfigRequiresExactAudienceAndSecureEndpoint(t *testing.T) {
 		{Endpoint: valid.Endpoint, Issuer: valid.Issuer, Audience: "praxis-secret", BrowserCredential: valid.BrowserCredential},
 		{Endpoint: "https://127.0.0.1", Issuer: valid.Issuer, Audience: Audience, BrowserCredential: valid.BrowserCredential},
 		{Endpoint: valid.Endpoint, Issuer: valid.Issuer, Audience: Audience},
+		{Endpoint: valid.Endpoint, Issuer: valid.Issuer, Audience: Audience, BrowserCredential: valid.BrowserCredential, BrowserCredentialFile: "/run/secrets/control-browser-credential"},
 	} {
 		if err := invalid.Validate(); err == nil {
 			t.Fatalf("accepted invalid config: %+v", invalid)
@@ -41,6 +42,13 @@ func TestConfigRequiresExactAudienceAndSecureEndpoint(t *testing.T) {
 	containerDevelopment.Development = false
 	if err := containerDevelopment.Validate(); err == nil {
 		t.Fatal("development host allowlist accepted outside development mode")
+	}
+}
+
+func TestConfigAcceptsPrivateBrowserCredentialFile(t *testing.T) {
+	config := Config{Endpoint: "https://identity.internal", Issuer: "https://identity.internal", Audience: Audience, BrowserCredentialFile: "/run/secrets/control-browser-credential"}
+	if err := config.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 

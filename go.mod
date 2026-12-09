@@ -3,7 +3,7 @@ module github.com/domainry/praxis-control
 go 1.27.4
 
 require (
-	github.com/domainry/domainry-identity-sdk v0.1.57
+	github.com/domainry/domainry-identity-sdk v0.1.58
 	github.com/domainry/domainry-orm v0.1.37
 	github.com/domainry/praxis-identity v0.0.0-20261209134328-14bea6d94c8e
 	github.com/domainry/praxis-protocol/go/v4 v4.0.0-20261209123815-a25c225cd73b
