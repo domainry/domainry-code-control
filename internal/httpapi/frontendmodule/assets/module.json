@@ -40,7 +40,8 @@
       ],
       "methods": [
         "GET"
-      ]
+      ],
+      "browser_session_path": "/api/code/v1/auth"
     }
   ],
   "locales": [

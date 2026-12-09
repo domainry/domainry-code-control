@@ -57,9 +57,10 @@ type navigationItem struct {
 }
 
 type apiBinding struct {
-	Audience     string   `json:"audience"`
-	PathPrefixes []string `json:"path_prefixes"`
-	Methods      []string `json:"methods"`
+	Audience           string   `json:"audience"`
+	PathPrefixes       []string `json:"path_prefixes"`
+	Methods            []string `json:"methods"`
+	BrowserSessionPath string   `json:"browser_session_path"`
 }
 
 type routes struct {
@@ -108,7 +109,7 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		len(value.Navigation) != 1 || !exactNavigation(value.Navigation[0], capabilities) ||
 		len(value.APIBindings) != 1 || value.APIBindings[0].Audience != "praxis-control" ||
 		!exactStrings(value.APIBindings[0].PathPrefixes, []string{"/api/control-management/v1/"}) ||
-		!exactStrings(value.APIBindings[0].Methods, []string{"GET"}) ||
+		!exactStrings(value.APIBindings[0].Methods, []string{"GET"}) || value.APIBindings[0].BrowserSessionPath != "/api/code/v1/auth" ||
 		!exactStrings(value.Locales, []string{"en-US", "zh-CN", "ja-JP"}) {
 		return errors.New("Praxis Control frontend descriptor contract is invalid")
 	}

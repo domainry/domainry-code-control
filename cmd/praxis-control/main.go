@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	identitysdk "github.com/domainry/domainry-identity-sdk"
+	identitybrowser "github.com/domainry/domainry-identity-sdk/browsergateway"
 	"github.com/domainry/praxis-control/internal/composition/databasehost"
 	"github.com/domainry/praxis-control/internal/composition/guardclient"
 	"github.com/domainry/praxis-control/internal/composition/httpservice"
@@ -22,6 +24,7 @@ import (
 	"github.com/domainry/praxis-control/internal/composition/runtimeconnections"
 	"github.com/domainry/praxis-control/internal/composition/runtimeidentityclient"
 	workspacehandlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
+	"github.com/domainry/praxis-control/internal/httpapi/browseridentity"
 	conversationhttp "github.com/domainry/praxis-control/internal/httpapi/conversation"
 	"github.com/domainry/praxis-control/internal/httpapi/frontendmodule"
 	runtimehttp "github.com/domainry/praxis-control/internal/httpapi/runtimecontrol"
@@ -154,7 +157,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	application, err := httpservice.NewRouter(management, nodes, coding, frontend)
+	browserGateway, err := identity.BrowserGateway(identitybrowser.Config{
+		AllowGlobalApplication: true,
+		ApplicationKey:         identitysdk.ApplicationKey(identityclient.Audience),
+		Cookie: identitybrowser.CookieConfig{
+			Name: "praxis_control_identity_refresh", Path: browseridentity.BasePath, Secure: !identityConfig.Development, SameSite: http.SameSiteLaxMode,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	browserAuth, err := browseridentity.NewRoutes(browserGateway)
+	if err != nil {
+		return err
+	}
+	application, err := httpservice.NewRouter(management, nodes, coding, frontend, browserAuth)
 	if err != nil {
 		return err
 	}

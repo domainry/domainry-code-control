@@ -7,26 +7,27 @@ import (
 )
 
 func TestConfigRequiresExactAudienceAndSecureEndpoint(t *testing.T) {
-	valid := Config{Endpoint: "https://identity.internal", Issuer: "https://identity.internal", Audience: Audience}
+	valid := Config{Endpoint: "https://identity.internal", Issuer: "https://identity.internal", Audience: Audience, BrowserCredential: "browser-credential"}
 	if err := valid.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []Config{
-		{Endpoint: "http://identity.internal", Issuer: valid.Issuer, Audience: Audience},
-		{Endpoint: valid.Endpoint + "/identity", Issuer: valid.Issuer, Audience: Audience},
-		{Endpoint: valid.Endpoint, Issuer: valid.Issuer, Audience: "praxis-secret"},
-		{Endpoint: "https://127.0.0.1", Issuer: valid.Issuer, Audience: Audience},
+		{Endpoint: "http://identity.internal", Issuer: valid.Issuer, Audience: Audience, BrowserCredential: valid.BrowserCredential},
+		{Endpoint: valid.Endpoint + "/identity", Issuer: valid.Issuer, Audience: Audience, BrowserCredential: valid.BrowserCredential},
+		{Endpoint: valid.Endpoint, Issuer: valid.Issuer, Audience: "praxis-secret", BrowserCredential: valid.BrowserCredential},
+		{Endpoint: "https://127.0.0.1", Issuer: valid.Issuer, Audience: Audience, BrowserCredential: valid.BrowserCredential},
+		{Endpoint: valid.Endpoint, Issuer: valid.Issuer, Audience: Audience},
 	} {
 		if err := invalid.Validate(); err == nil {
 			t.Fatalf("accepted invalid config: %+v", invalid)
 		}
 	}
-	development := Config{Endpoint: "http://127.0.0.1:8081", Issuer: "http://127.0.0.1:8081", Audience: Audience, Development: true}
+	development := Config{Endpoint: "http://127.0.0.1:8081", Issuer: "http://127.0.0.1:8081", Audience: Audience, BrowserCredential: developmentBrowserApplicationSecret, Development: true}
 	if err := development.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	containerDevelopment := Config{
-		Endpoint: "http://identity:31810", Issuer: "http://localhost:31810", Audience: Audience,
+		Endpoint: "http://identity:31810", Issuer: "http://localhost:31810", Audience: Audience, BrowserCredential: developmentBrowserApplicationSecret,
 		Development: true, DevelopmentIdentityHost: "identity",
 	}
 	if err := containerDevelopment.Validate(); err != nil {

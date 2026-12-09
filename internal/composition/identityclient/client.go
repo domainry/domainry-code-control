@@ -15,10 +15,14 @@ import (
 
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	identityprincipal "github.com/domainry/domainry-identity-sdk/authorization/principal"
+	identitybrowser "github.com/domainry/domainry-identity-sdk/browsergateway"
 	identityremote "github.com/domainry/domainry-identity-sdk/remote"
 )
 
-const Audience = "praxis-control"
+const (
+	Audience                            = "praxis-control"
+	developmentBrowserApplicationSecret = "praxis-control-local-browser-credential-2026"
+)
 
 var carrierGradeNAT = netip.MustParsePrefix("100.64.0.0/10")
 
@@ -26,6 +30,7 @@ type Config struct {
 	Endpoint                string
 	Issuer                  string
 	Audience                string
+	BrowserCredential       string
 	Development             bool
 	DevelopmentIdentityHost string
 }
@@ -42,9 +47,13 @@ func ConfigFromEnvironment() (Config, error) {
 	if strings.TrimSpace(os.Getenv("IDENTITY_TENANT_ID")) != "" {
 		return Config{}, errors.New("praxis-control requires a global Identity application binding")
 	}
+	browserCredential := strings.TrimSpace(os.Getenv("IDENTITY_BROWSER_APPLICATION_CREDENTIAL"))
+	if browserCredential == "" && development {
+		browserCredential = developmentBrowserApplicationSecret
+	}
 	config := Config{
 		Endpoint: strings.TrimSpace(os.Getenv("IDENTITY_ENDPOINT")), Issuer: strings.TrimSpace(os.Getenv("IDENTITY_ISSUER")),
-		Audience: strings.TrimSpace(os.Getenv("IDENTITY_AUDIENCE")), Development: development,
+		Audience: strings.TrimSpace(os.Getenv("IDENTITY_AUDIENCE")), BrowserCredential: browserCredential, Development: development,
 		DevelopmentIdentityHost: strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_DEVELOPMENT_IDENTITY_HOST")),
 	}
 	if err := config.Validate(); err != nil {
@@ -54,7 +63,7 @@ func ConfigFromEnvironment() (Config, error) {
 }
 
 func (config Config) Validate() error {
-	if strings.TrimSpace(config.Endpoint) == "" || strings.TrimSpace(config.Issuer) == "" || strings.TrimSpace(config.Audience) != Audience {
+	if strings.TrimSpace(config.Endpoint) == "" || strings.TrimSpace(config.Issuer) == "" || strings.TrimSpace(config.Audience) != Audience || strings.TrimSpace(config.BrowserCredential) == "" {
 		return errors.New("Identity endpoint, issuer, and exact Control audience are required")
 	}
 	developmentHost, err := normalizedDevelopmentHost(config.DevelopmentIdentityHost)
@@ -93,7 +102,8 @@ func Open(ctx context.Context, config Config) (*Client, error) {
 	}
 	factory := identityremote.NewFactory(identityremote.Config{
 		Endpoint: endpoint.String(), Issuer: strings.TrimSpace(config.Issuer), Audience: Audience,
-		HTTPClient: httpClient, UserAgent: "praxis-control", RequestTimeout: 10 * time.Second,
+		BrowserApplicationCredential: strings.TrimSpace(config.BrowserCredential),
+		HTTPClient:                   httpClient, UserAgent: "praxis-control", RequestTimeout: 10 * time.Second,
 	})
 	binding, err := factory.Open(ctx, identitysdk.ApplicationRef{ApplicationKey: identitysdk.ApplicationKey(Audience)})
 	if err != nil {
@@ -130,6 +140,13 @@ func (client *Client) Authorization() identitysdk.Authorization {
 		return nil
 	}
 	return client.authorization
+}
+
+func (client *Client) BrowserGateway(config identitybrowser.Config) (*identitybrowser.Gateway, error) {
+	if client == nil || client.binding == nil || config.ApplicationKey != identitysdk.ApplicationKey(Audience) {
+		return nil, errors.New("Control browser Identity gateway is invalid")
+	}
+	return identitybrowser.New(client.binding, config)
 }
 
 func (client *Client) ReconcilePermissions(ctx context.Context, sourceOwner string, definitions []identitysdk.PermissionDefinition) error {
