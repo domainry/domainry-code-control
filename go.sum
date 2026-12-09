@@ -18,8 +18,8 @@ github.com/domainry/domainry-orm v0.1.37 h1:tY4cznkvZRkQXHF292SRzaSjl1xgutxbeUiW
 github.com/domainry/domainry-orm v0.1.37/go.mod h1:gB/ooN737tsBYHbeHqCpngEprvdvZKp0Zygtzv+IPJY=
 github.com/domainry/praxis-identity v0.0.0-20261209150629-937f811d7882 h1:5JqidoLFEDD2djDnI3bXrs0pFLRTLYyh5CtrHnNjykE=
 github.com/domainry/praxis-identity v0.0.0-20261209150629-937f811d7882/go.mod h1:HYThqcDIXXv2z7YjoymoClhJhd2Cl6Z1AsD+who3zoE=
-github.com/domainry/praxis-protocol/go/v5 v5.0.0-20261209160523-3b26bb549ddc h1:i/w/LFG+LV0noVYvzV7zKDP8VtRSoFrSV4vngDIsaCw=
-github.com/domainry/praxis-protocol/go/v5 v5.0.0-20261209160523-3b26bb549ddc/go.mod h1:xJkJnwtv+fDR1q9ZvEVzelplO3WsrzcQUXrC4r2LW9Q=
+github.com/domainry/praxis-protocol/go/v6 v6.0.0-20261209163703-7bd695166582 h1:HEK+zgHTBrl+KJa7df5ZWBbNQqBobpNNQrnFleZ227Q=
+github.com/domainry/praxis-protocol/go/v6 v6.0.0-20261209163703-7bd695166582/go.mod h1:6MKbqtvhx/x48jp498WnoztVNlui9Jt4DeZaJ83QgUU=
 github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/emicklei/go-restful/v3 v3.13.0 h1:C4Bl2xDndpU6nJ4bc1jXd+uTmYPVUwkD6bFY/oTyCes=

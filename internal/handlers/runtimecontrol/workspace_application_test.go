@@ -7,7 +7,7 @@ import (
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v5"
+	protocol "github.com/domainry/praxis-protocol/go/v6"
 )
 
 func TestWorkspaceCreateRejectsClientPlacementBeforeRepositoryAccess(t *testing.T) {

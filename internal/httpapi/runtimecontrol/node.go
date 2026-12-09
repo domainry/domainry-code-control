@@ -8,7 +8,7 @@ import (
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v5"
+	protocol "github.com/domainry/praxis-protocol/go/v6"
 )
 
 const (
@@ -25,6 +25,7 @@ type nodeHandler struct {
 	authority     handlers.RuntimePrincipalAuthority
 	connections   handlers.RuntimeConnectionPublisher
 	relayCommands handlers.NodeRelayCommandSource
+	commandSigner handlers.NodeCommandResponseSigner
 	clock         Clock
 }
 
@@ -34,15 +35,16 @@ func NewNodeHandler(
 	authority handlers.RuntimePrincipalAuthority,
 	connections handlers.RuntimeConnectionPublisher,
 	relayCommands handlers.NodeRelayCommandSource,
+	commandSigner handlers.NodeCommandResponseSigner,
 	clock Clock,
 ) (http.Handler, error) {
-	if registration == nil || capabilities == nil || authority == nil || connections == nil || relayCommands == nil {
+	if registration == nil || capabilities == nil || authority == nil || connections == nil || relayCommands == nil || commandSigner == nil {
 		return nil, errors.New("Control Node dependencies are required")
 	}
 	if clock == nil {
 		clock = systemClock{}
 	}
-	return &nodeHandler{registration: registration, capabilities: capabilities, authority: authority, connections: connections, relayCommands: relayCommands, clock: clock}, nil
+	return &nodeHandler{registration: registration, capabilities: capabilities, authority: authority, connections: connections, relayCommands: relayCommands, commandSigner: commandSigner, clock: clock}, nil
 }
 
 func (handler *nodeHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
@@ -84,7 +86,7 @@ func (handler *nodeHandler) heartbeat(response http.ResponseWriter, request *htt
 		writeError(response, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	result, err := handlers.ProcessNodeHeartbeat(request.Context(), handler.capabilities, handler.authority, handler.connections, handler.relayCommands, input, handler.clock.Now().UTC())
+	result, err := handlers.ProcessNodeHeartbeat(request.Context(), handler.capabilities, handler.authority, handler.connections, handler.relayCommands, handler.commandSigner, input, handler.clock.Now().UTC())
 	if err != nil {
 		writeNodeError(response, err)
 		return

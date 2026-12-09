@@ -14,6 +14,7 @@ import (
 
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	identitybrowser "github.com/domainry/domainry-identity-sdk/browsergateway"
+	"github.com/domainry/praxis-control/internal/composition/controlcommands"
 	"github.com/domainry/praxis-control/internal/composition/databasehost"
 	"github.com/domainry/praxis-control/internal/composition/guardclient"
 	"github.com/domainry/praxis-control/internal/composition/httpservice"
@@ -60,6 +61,10 @@ func run() error {
 		return err
 	}
 	nodeRegistryConfig, err := noderegistry.ConfigFromEnvironment()
+	if err != nil {
+		return err
+	}
+	commandSigningConfig, err := controlcommands.ConfigFromEnvironment()
 	if err != nil {
 		return err
 	}
@@ -150,6 +155,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	commandSigner, err := controlcommands.Open(commandSigningConfig)
+	if err != nil {
+		return err
+	}
+	defer commandSigner.Close()
 	relay, err := relayconnections.Open(relayConfig, connectionRegistry, repository, runtimeIdentity)
 	if err != nil {
 		return err
@@ -162,7 +172,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	nodes, err := runtimehttp.NewNodeHandler(nodeRegistration, repository, runtimeIdentity, connectionRegistry, relay, nil)
+	nodes, err := runtimehttp.NewNodeHandler(nodeRegistration, repository, runtimeIdentity, connectionRegistry, relay, commandSigner, nil)
 	if err != nil {
 		return err
 	}

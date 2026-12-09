@@ -10,7 +10,7 @@ import (
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
-	protocol "github.com/domainry/praxis-protocol/go/v5"
+	protocol "github.com/domainry/praxis-protocol/go/v6"
 )
 
 type NodeHeartbeatCapabilities interface {
@@ -65,16 +65,21 @@ type NodeRelayCommandSource interface {
 	RelayCommands(domain.NodeID, time.Time) ([]protocol.NodeCommand, error)
 }
 
+type NodeCommandResponseSigner interface {
+	SignNodeResponse(protocol.NodeID, *protocol.NodeHeartbeatResponse, time.Time) error
+}
+
 func ProcessNodeHeartbeat(
 	ctx context.Context,
 	capabilities NodeCommandCapabilities,
 	authority RuntimePrincipalAuthority,
 	connections RuntimeConnectionPublisher,
 	relayCommands NodeRelayCommandSource,
+	commandSigner NodeCommandResponseSigner,
 	request protocol.NodeHeartbeatRequest,
 	now time.Time,
 ) (protocol.NodeHeartbeatResponse, error) {
-	if ctx == nil || capabilities == nil || authority == nil || connections == nil || relayCommands == nil || now.IsZero() || !validProtocolNodeStatus(request.Status) ||
+	if ctx == nil || capabilities == nil || authority == nil || connections == nil || relayCommands == nil || commandSigner == nil || now.IsZero() || !validProtocolNodeStatus(request.Status) ||
 		len(request.ObservedSnapshots) != 0 || !validNodeCapabilities(request.Capabilities) || len(request.ActiveLeases) > 4096 ||
 		len(request.ObservedRuntimes) > 4096 {
 		return protocol.NodeHeartbeatResponse{}, domain.ErrInvalid
@@ -157,6 +162,18 @@ func ProcessNodeHeartbeat(
 	if err != nil {
 		return protocol.NodeHeartbeatResponse{}, err
 	}
+	relay, err := relayCommands.RelayCommands(domain.NodeID(request.NodeID), now)
+	if err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
+	durableCommands = append(durableCommands, relay...)
+	durableCommands = append(durableCommands, renewalCommands(request, now)...)
+	response := protocol.NodeHeartbeatResponse{
+		AcknowledgedSequence: request.Sequence, AcknowledgedAt: protocol.UnixMillis(now.UTC().UnixMilli()), Commands: durableCommands,
+	}
+	if err := commandSigner.SignNodeResponse(request.NodeID, &response, now); err != nil {
+		return protocol.NodeHeartbeatResponse{}, err
+	}
 	if err := capabilities.MarkNodeCommandsDelivered(ctx, domain.NodeID(request.NodeID), delivered, now); err != nil {
 		return protocol.NodeHeartbeatResponse{}, err
 	}
@@ -164,15 +181,7 @@ func ProcessNodeHeartbeat(
 		return protocol.NodeHeartbeatResponse{}, err
 	}
 	connections.ReplaceNodeConnections(domain.NodeID(request.NodeID), publishedConnections)
-	relay, err := relayCommands.RelayCommands(domain.NodeID(request.NodeID), now)
-	if err != nil {
-		return protocol.NodeHeartbeatResponse{}, err
-	}
-	durableCommands = append(durableCommands, relay...)
-	durableCommands = append(durableCommands, renewalCommands(request, now)...)
-	return protocol.NodeHeartbeatResponse{
-		AcknowledgedSequence: request.Sequence, AcknowledgedAt: protocol.UnixMillis(now.UTC().UnixMilli()), Commands: durableCommands,
-	}, nil
+	return response, nil
 }
 
 func validateRuntimeLaunchReceipt(
